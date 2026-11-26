@@ -80,10 +80,13 @@ class AssistantAnswer:
     cost: float = 0.0
     unsupported_numbers: list[str] = field(default_factory=list)
     scan: dict[str, Any] | None = None
+    standalone_question: str | None = None   # relance réécrite par la conversation (TP 21), donnée à l'agent
 
     def show(self) -> None:
         """Trace lisible pour les notebooks : question, appels d'outil et résultats, réponse, mesures."""
         print(f"Utilisateur : {self.question}")
+        if self.standalone_question is not None:
+            print(f"  [reformulée] {self.standalone_question}")
         if self.scan is not None:
             print(f"  [scanner] statut={self.scan.get('statut')} produit={self.scan.get('produit')} "
                   f"alertes={self.scan.get('alertes')}")
@@ -346,7 +349,7 @@ class Assistant:
                 answer.unsupported_numbers += unsupported
                 answer.text, answer.outcome = grounded_summary(tool_results, answer.scan), "fallback"
                 return
-
+            
             # 6. Rien dans les documents (et aucun produit) : réponse fixe, le modèle n'ajoute rien de mémoire
             if tool_results and all(result.get("statut") == "introuvable" and "passages" in result
                                     for result in tool_results):

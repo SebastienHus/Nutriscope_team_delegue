@@ -71,6 +71,7 @@ flowchart TD
 | Rôle du modèle | prompt système et réglages (température 0) ; consignes de chaque outil dans son fichier annexe, insérées à `{OUTILS}` si l'outil est branché | `assistant_behavior.txt`, `assistant/behavior.py`, `tools/<module>.txt` | branché |
 | Modèle (LangChain) | l'assistant appelle le modèle via `ChatOpenAI` (point d'accès compatible OpenAI : llama.cpp, Ollama ou API) ; la réponse est convertie en `ModelReply` (texte sans `<think>`, appels d'outil en JSON texte, appels illisibles gardés pour que le registre renvoie une erreur, tokens, coût). Seul le transport change : l'enchaînement reste dans `agent.py`. Le scanner garde le client `openai` (images, `response_format`) | `assistant/lc_model.py` | branché |
 | Boucle d'outils | appels au modèle, exécution des outils, tours bornés, réponse sans outil au dernier tour | `assistant/agent.py` | branché |
+| Conversation (TP 21) | mémoire courte de 3 échanges (état LangGraph, `InMemorySaver`) ; la réponse gardée porte une note `[Produits vus : nom (code)]` ; nœud `reformuler` facultatif qui réécrit la relance en question autonome avant l'agent (ADR 0006) ; scénarios rejouables | `assistant/conversation.py`, `assistant/rewrite.py`, `assistant/scenarios.py` | branché |
 | Registre d'outils (plugins) | découvre les modules de `tools/` ; refuse un outil inconnu ; ne lève jamais d'exception | `tools/__init__.py`, `tools/base.py` | branché |
 | `chercher_produit` | contrat imposé : `nom` / `code` / `limite`, statut `ok` / `ambigu` / `introuvable`, `null` jamais 0 | `tools/search_product.py` | branché |
 | `lister_produits` | contrat de l'équipe : `mots` (mots-clés donnés par le modèle) / `nutriscore_max` / `tri` / `limite` (5 au plus) ; produits d'un type, classés ; jamais `ambigu` | `tools/list_products.py` | branché |
@@ -98,6 +99,29 @@ flowchart TD
   à partir des fiches : aucune valeur inventée ne sort.
 - **Boucle bornée.** 3 tours d'outils au plus, 4 appels d'outil par tour, 1 tour de relecture ; au dernier
   tour le modèle n'a plus d'outils et doit conclure.
+
+### La conversation (TP 21) : relances réécrites avant l'agent
+
+`Assistant.ask` répond à une question isolée ; `Conversation` lui redonne les derniers échanges. Le
+modèle 4B comprend mal une relance courte (« et en bio ? ») : il recopie la réponse précédente au lieu
+d'appeler l'outil. Le nœud `reformuler` en fait d'abord une question autonome (ADR 0006).
+
+```mermaid
+flowchart LR
+    Q([« Et en bio ? »]) --> H{Historique ?<br/>question médicale ?}
+    H -- pas d'historique<br/>ou médicale --> AG
+    H -- sinon --> RW[reformuler<br/>un appel au modèle, sans outil]
+    RW --> CK{Réécriture valable ?<br/>non vide, ≤ 300 caractères,<br/>aucun code inventé}
+    CK -- non --> AG
+    CK -- oui : « Propose une alternative bio<br/>au Nutella B-Ready (code …) » --> AG[assistant<br/>Assistant.ask + historique]
+    AG --> M[(Mémoire : question originale<br/>+ réponse + note Produits vus)]
+```
+
+- **Ce qui est gardé** : la question telle que l'utilisateur l'a écrite et le texte final de
+  l'assistant, plus la note `[Produits vus : nom (code)]` ; jamais les messages d'outil.
+- **Revue des chiffres** : les réponses de l'historique comptent comme faits (« Pourquoi ? » se répond
+  avec les valeurs du tour précédent).
+- **Rejouer** : `python -m nutriscope.assistant.scenarios` (réécriture active) ou `--no-rewrite`.
 
 ### Le scanner d'étiquettes (atelier) et sa place
 

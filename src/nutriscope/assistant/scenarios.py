@@ -3,6 +3,7 @@ Scénarios multi-tours rejouables (TP 21), sur le **vrai** modèle et le vrai in
 
     python -m nutriscope.assistant.scenarios                       # tous les scénarios
     python -m nutriscope.assistant.scenarios --nom bon_pourquoi_mieux_bio
+    python -m nutriscope.assistant.scenarios --no-rewrite   # relances données telles quelles
 
 Les scénarios sont dans ``scenarios.json`` (à côté de ce fichier). Chaque tour donne la question et
 l'outil qu'on attend de voir appelé (``null`` : aucun outil attendu, la réponse vient de l'historique).
@@ -91,12 +92,14 @@ def main(argv: list[str] | None = None) -> int:
     from .conversation import Conversation
 
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--nom", help="ne jouer que ce scénario")
+    parser.add_argument("--name", help="ne jouer que ce scénario")
+    parser.add_argument("--no-rewrite", action="store_true",
+                        help="donner les relances telles quelles à l'agent (sans le nœud reformuler)")
     args = parser.parse_args(argv)
 
-    conversation = Conversation(Assistant.from_env())
+    conversation = Conversation(Assistant.from_env(), rewrite=not args.no_rewrite)
     failures = 0
-    for scenario in load_scenarios(name=args.nom):
+    for scenario in load_scenarios(name=args.name):
         print(f"\n=== {scenario['nom']} : {scenario.get('description', '')}")
         failures += run_scenario(conversation, scenario)
     print(f"\n{failures} tour(s) KO")

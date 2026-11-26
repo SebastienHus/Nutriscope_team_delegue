@@ -139,3 +139,49 @@ def test_product_codes_are_remembered_for_the_next_turn():
     assert remembered_text(answer) == "Nutri-Score E.\n[Produits vus : Pâte à tartiner (code 123)]"
     answer.tool_calls = []
     assert remembered_text(answer) == "Nutri-Score E."
+
+
+# --- Reformulation des relances (rewrite=True) ----------------------------------
+
+def test_first_turn_is_not_rewritten():
+    conversation, model = make_conversation([text_reply("Réponse un.")], rewrite=True)
+    answer = conversation.ask("Le Nutella est-il bon ?")
+    assert len(model.requests) == 1 and answer.standalone_question is None
+
+
+def test_follow_up_is_rewritten_but_memory_keeps_the_original():
+    rewritten = "Propose une alternative bio mieux notée à la Pâte à tartiner."
+    conversation, model = make_conversation(
+        [text_reply("Nutri-Score E."),
+         text_reply(f"Question réécrite : « {rewritten} »"), text_reply("Réponse deux.")], rewrite=True)
+    conversation.ask("Le Nutella est-il bon ?")
+    answer = conversation.ask("Et en bio ?")
+    assert "Dernière question : Et en bio ?" in contents(model.requests[1])[-1]   # l'historique, en un texte
+    assert contents(model.requests[2])[-1] == rewritten                          # l'agent reçoit la réécriture
+    assert answer.question == "Et en bio ?" and answer.standalone_question == rewritten
+    assert answer.model_calls == 2                                                # la reformulation est comptée
+    assert [m.content for m in conversation.history()][2] == "Et en bio ?"
+
+
+def test_invented_barcode_keeps_the_original_question():
+    conversation, model = make_conversation(
+        [text_reply("Réponse un."), text_reply("Propose une alternative au Nutella (code 3017620422003)."),
+         text_reply("Réponse deux.")], rewrite=True)
+    conversation.ask("Le Nutella est-il bon ?")
+    answer = conversation.ask("Propose mieux")
+    assert contents(model.requests[2])[-1] == "Propose mieux" and answer.standalone_question is None
+
+
+def test_medical_question_is_never_rewritten():
+    conversation, model = make_conversation([text_reply("Réponse un.")], rewrite=True)
+    conversation.ask("Le Nutella est-il bon ?")
+    answer = conversation.ask("Je suis diabétique, puis-je en manger ?")
+    assert answer.outcome == "refused_medical" and len(model.requests) == 1
+
+
+def test_rewrite_failure_keeps_the_original_question():
+    conversation, model = make_conversation(
+        [text_reply("Réponse un."), ConnectionError("serveur arrêté"), text_reply("Réponse deux.")], rewrite=True)
+    conversation.ask("Le Nutella est-il bon ?")
+    answer = conversation.ask("Pourquoi ?")
+    assert answer.text == "Réponse deux." and contents(model.requests[2])[-1] == "Pourquoi ?"

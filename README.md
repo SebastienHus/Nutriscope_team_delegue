@@ -202,6 +202,15 @@ python -m nutriscope.llm_call --photo data/photos/10_3608580065340_etiquette.jpg
 python -m nutriscope.llm_call                                                    # état du serveur + un appel outillé
 ```
 
+Les conversations multi-tours (TP 21) se rejouent par scénarios (`assistant/scenarios.json`) ; les
+relances sont réécrites en question autonome avant l'agent (ADR 0006) :
+
+```bash
+python -m nutriscope.assistant.scenarios                               # tous les scénarios, OK / KO par tour
+python -m nutriscope.assistant.scenarios --nom bon_pourquoi_mieux_bio  # un seul scénario
+python -m nutriscope.assistant.scenarios --no-rewrite                  # relances données telles quelles
+```
+
 ### Données, RAG et évaluation
 
 | Script                                    | Commande type                                                                      | Rôle                                                   |

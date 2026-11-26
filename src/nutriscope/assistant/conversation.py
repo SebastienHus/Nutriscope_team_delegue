@@ -18,8 +18,11 @@ Briques LangChain / LangGraph :
 - la mémoire **courte** est faite par ``trim_messages`` : seuls les ``max_exchanges`` derniers
   échanges sont gardés, les plus anciens sont **supprimés** de l'état (``RemoveMessage``).
 
-Le graphe n'a qu'un nœud, ``assistant``, qui appelle ``Assistant.ask`` : la boucle d'outils (refus
-médical, scanner, revue des chiffres...) n'est pas réécrite. LangGraph ne gère que l'état.
+Le graphe a deux nœuds : ``reformuler`` (facultatif, ``rewrite=True``) réécrit une relance en
+question autonome (``rewrite.py`` : « et en bio ? » -> « propose une alternative bio au Nutella
+B-Ready (code ...) ») ; ``assistant`` appelle ``Assistant.ask`` avec cette question et l'historique :
+la boucle d'outils (refus médical, scanner, revue des chiffres...) n'est pas réécrite. La mémoire
+garde la question **originale** ; la question réécrite ne sert qu'au tour en cours.
 
 Pourquoi une mémoire courte : le contexte de llama.cpp est de 4 096 tokens (prompt système + outils
 + résultats) ; une mémoire sans limite finirait par couper les réponses. On garde la question et le
@@ -48,8 +51,14 @@ from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.graph import END, START, MessagesState, StateGraph
 
 from .journal import DEFAULT_LOG, log_exchange
+from .rewrite import standalone_question
 
 MAX_EXCHANGES = 3
+
+
+class ConversationState(MessagesState):
+    """Les messages, plus la question réécrite du tour en cours (vidée à la fin du tour)."""
+    standalone: str
 
 
 def keep_last_exchanges(messages: list[BaseMessage], max_exchanges: int) -> list[BaseMessage]:
@@ -87,17 +96,22 @@ def remembered_text(answer) -> str:
 
 
 class Conversation:
-    def __init__(self, assistant, max_exchanges: int = MAX_EXCHANGES, log_path: Path | None = DEFAULT_LOG):
+    def __init__(self, assistant, max_exchanges: int = MAX_EXCHANGES, log_path: Path | None = DEFAULT_LOG,
+                 rewrite: bool = False):
         self.assistant = assistant
+        self.rewrite = rewrite                        # True : relance réécrite avant l'agent (un appel de plus)
         self.max_exchanges = max_exchanges
         self.log_path = log_path                      # None : pas de journal (tests)
         self.checkpointer = InMemorySaver()           # en mémoire : perdue à l'arrêt du processus
         self.thread_id = str(uuid.uuid4())            # une conversation = un fil
         self._last_answer = None                      # réponse complète du dernier tour (hors état)
+        self._rewrite_reply = None                    # appel de reformulation du tour, pour les mesures
 
-        builder = StateGraph(MessagesState)
+        builder = StateGraph(ConversationState)
+        builder.add_node("reformuler", self._rewrite)
         builder.add_node("assistant", self._answer)
-        builder.add_edge(START, "assistant")
+        builder.add_edge(START, "reformuler")
+        builder.add_edge("reformuler", "assistant")
         builder.add_edge("assistant", END)
         self.graph = builder.compile(checkpointer=self.checkpointer)
 
@@ -105,21 +119,47 @@ class Conversation:
     def config(self) -> RunnableConfig:
         return {"configurable": {"thread_id": self.thread_id}}
 
-    def _answer(self, state: MessagesState, config: RunnableConfig) -> dict[str, Any]:
-        """Nœud du graphe : la dernière question, avec l'historique déjà borné, passe à l'assistant."""
+    def _rewrite(self, state: ConversationState) -> dict[str, Any]:
+        """Nœud du graphe : la relance devient une question autonome (ou reste telle quelle)."""
         *history, question = state["messages"]
+        self._rewrite_reply = None
+        if not self.rewrite:
+            return {"standalone": question.content}
+        result = standalone_question(self.assistant.model, self.assistant.config, question.content, history)
+        self._rewrite_reply = result.reply
+        return {"standalone": result.question}
+
+    def _answer(self, state: ConversationState, config: RunnableConfig) -> dict[str, Any]:
+        """Nœud du graphe : la question (réécrite), avec l'historique déjà borné, passe à l'assistant."""
+        *history, question = state["messages"]
+        standalone = state.get("standalone") or question.content
         image = config["configurable"].get("image")
-        answer = self.assistant.ask(question.content, image=image, history=history)
+        answer = self.assistant.ask(standalone, image=image, history=history)
+        answer.question = question.content
+        if standalone != question.content:
+            answer.standalone_question = standalone
+        self._add_rewrite_measures(answer)
         self._last_answer = answer
 
         if answer.outcome.startswith("error"):
             # Service indisponible : sa réponse générique n'apprend rien au modèle, on oublie la question
-            return {"messages": [RemoveMessage(id=question.id)]}
+            return {"messages": [RemoveMessage(id=question.id)], "standalone": ""}
 
         reply = AIMessage(remembered_text(answer))
         kept = {message.id for message in keep_last_exchanges([*history, question, reply], self.max_exchanges)}
         forgotten = [RemoveMessage(id=message.id) for message in [*history, question] if message.id not in kept]
-        return {"messages": [*forgotten, reply]}
+        return {"messages": [*forgotten, reply], "standalone": ""}
+
+    def _add_rewrite_measures(self, answer) -> None:
+        """L'appel de reformulation compte dans les mesures du tour (appels, tokens, coût, latence)."""
+        reply = self._rewrite_reply
+        if reply is None:
+            return
+        answer.model_calls += 1
+        answer.input_tokens += reply.input_tokens
+        answer.output_tokens += reply.output_tokens
+        answer.cost += reply.cost
+        answer.latency_s += reply.latency_s
 
     def history(self) -> list[BaseMessage]:
         """Messages gardés en mémoire, du plus ancien au plus récent (déjà bornés)."""
