@@ -75,3 +75,61 @@ class FakeChatClient:
         message = SimpleNamespace(content=reply.get("content", ""), tool_calls=calls or None)
         return SimpleNamespace(choices=[SimpleNamespace(message=message, finish_reason=reply.get("finish_reason", "stop"))],
                                usage=SimpleNamespace(prompt_tokens=10, completion_tokens=5))
+
+
+# ----------------------------------------------------------------------------
+# TP 21 : le même faux modèle, mais vu par LangChain (pour lc_model.chat_lc et l'assistant)
+# ----------------------------------------------------------------------------
+
+def to_ai_message(reply: dict[str, Any]):
+    """Réponse écrite d'avance (``text_reply`` / ``tool_reply``) -> ``AIMessage``, comme le ferait
+    ``ChatOpenAI`` : un JSON d'arguments lisible va dans ``tool_calls``, un illisible dans
+    ``invalid_tool_calls``. Fourni : c'est de la tuyauterie de test, pas le sujet du TP."""
+    from langchain_core.messages import AIMessage
+
+    calls, invalid = [], []
+    for call_id, name, raw in reply.get("tool_calls", []):
+        try:
+            calls.append({"id": call_id, "name": name, "args": json.loads(raw)})
+        except ValueError:
+            invalid.append({"type": "invalid_tool_call", "id": call_id, "name": name, "args": raw, "error": "bad json"})
+    return AIMessage(content=reply.get("content", ""), tool_calls=calls, invalid_tool_calls=invalid,
+                     usage_metadata={"input_tokens": 10, "output_tokens": 5, "total_tokens": 15},
+                     response_metadata={"finish_reason": reply.get("finish_reason", "stop")})
+
+
+try:
+    from langchain_core.language_models import BaseChatModel as _BaseChatModel
+except ImportError:          # LangChain pas encore installé : seuls les tests du TP 21 sont sautés
+    _BaseChatModel = object
+
+
+class FakeChatModel(_BaseChatModel):
+    """FAUX modèle LangChain : rejoue ``replies`` (mêmes dicts que ``FakeChatClient``) et enregistre
+    chaque requête dans ``requests`` (``{"messages": [...], "tools": [...]}``).
+
+        model = FakeChatModel(replies=[text_reply("Bonjour")])
+
+    ``BaseChatModel`` est un modèle pydantic : les attributs se déclarent comme des champs de classe."""
+
+    replies: list = []
+    requests: list = []
+
+    @property
+    def _llm_type(self) -> str:
+        return "fake"
+
+    def bind_tools(self, tools, **kwargs):
+        # BaseChatModel.bind_tools lève NotImplementedError : chaque modèle doit dire comment il
+        # reçoit les outils. Ici on les garde simplement dans les arguments de l'appel.
+        return self.bind(tools=tools)
+
+    def _generate(self, messages, stop=None, run_manager=None, **kwargs: Any):
+        self.requests.append({"messages": messages, **kwargs})
+        if not self.replies:
+            raise AssertionError("the fake client ran out of scripted replies")
+        reply = self.replies.pop(0)
+        if isinstance(reply, Exception):
+            raise reply
+        from langchain_core.outputs import ChatGeneration, ChatResult
+        return ChatResult(generations=[ChatGeneration(message=to_ai_message(reply))])

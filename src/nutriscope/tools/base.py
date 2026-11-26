@@ -5,6 +5,11 @@ Un plugin est un module du paquet ``nutriscope.tools`` qui définit une sous-cla
 et une fabrique ``create_tool(context)``. Le registre (``nutriscope.tools.ToolRegistry``) découvre
 les plugins en parcourant le paquet : ajouter un outil, c'est ajouter un fichier, rien d'autre.
 
+Les consignes que le modèle doit suivre pour cet outil (quand l'appeler, que faire de chaque statut)
+vont dans un fichier annexe, ``<module>.txt`` à côté du module. Elles sont insérées dans le prompt
+système à l'emplacement ``{OUTILS}`` de ``assistant_behavior.txt``, et seulement si l'outil est
+branché : un outil désactivé ne laisse aucune consigne au modèle.
+
 Tout ce qu'écrit le modèle (nom d'outil, arguments) est une donnée non fiable. Un outil :
 
 1. lit les arguments bruts (texte JSON écrit par le modèle), sans ``eval`` ;
@@ -17,9 +22,11 @@ Un outil ne lève jamais d'exception : des arguments invalides ou une panne devi
 
 from __future__ import annotations
 
+import inspect
 import json
 import logging
 from abc import ABC, abstractmethod
+from pathlib import Path
 from dataclasses import dataclass, field
 from typing import Any, ClassVar
 
@@ -66,6 +73,18 @@ class Tool(ABC):
     name: ClassVar[str]
     description: ClassVar[str]
     parameters: ClassVar[dict[str, Any]]   # schéma JSON des arguments, montré au modèle
+
+    def instructions(self) -> str:
+        """Consignes du prompt système propres à cet outil, lues dans le fichier annexe du plugin :
+        ``<module>.txt`` à côté de ``<module>.py`` (``substitutes.py`` -> ``substitutes.txt``).
+        Pas de fichier annexe : pas de consignes (chaîne vide). À surcharger pour des consignes générées."""
+        path = Path(inspect.getfile(type(self))).with_suffix(".txt")
+        return path.read_text(encoding="utf-8").strip() if path.is_file() else ""
+
+    def prompt_section(self) -> str:
+        """Section « [OUTIL nom] » insérée dans le prompt système ; vide si l'outil n'a pas de consignes."""
+        text = self.instructions()
+        return f"[OUTIL {self.name}]\n{text}" if text else ""
 
     def schema(self) -> dict[str, Any]:
         """Déclaration de l'outil au format OpenAI / Ollama."""

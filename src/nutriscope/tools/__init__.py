@@ -3,7 +3,8 @@ Les outils de l'assistant, sous forme de plugins.
 
 Chaque module de ce paquet (sauf ceux qui commencent par ``_`` et ``base``) est un plugin : il
 définit une sous-classe de ``Tool`` et une fabrique ``create_tool(context)``.
-``ToolRegistry.discover`` les importe tous : ajouter un outil, c'est déposer un fichier ici.
+``ToolRegistry.discover`` les importe tous : ajouter un outil, c'est déposer un fichier ici, et ses
+consignes pour le modèle dans le fichier annexe ``<module>.txt`` (voir ``prompt_sections``).
 
     index = RagIndex.from_env()                              # nutriscope.rag.retriever
     registry = ToolRegistry.discover(ToolContext(catalog=index, documents=index))
@@ -75,6 +76,10 @@ class ToolRegistry:
 
     def schemas(self) -> list[dict[str, Any]]:
         return [tool.schema() for tool in self._tools.values()]
+
+    def prompt_sections(self) -> str:
+        """Consignes des outils branchés (fichiers annexes ``<module>.txt``), une section par outil."""
+        return "\n\n".join(section for tool in self._tools.values() if (section := tool.prompt_section()))
 
     def run(self, name: Any, raw_arguments: Any) -> dict[str, Any]:
         """Exécute un outil demandé par le modèle. Outil inconnu ou arguments invalides -> {"erreur": ...}."""

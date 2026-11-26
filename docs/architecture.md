@@ -42,7 +42,7 @@ flowchart TD
     SC -- résultat = donnée --> L
     PH -- non --> L
     subgraph L [Boucle d'outils bornée : 3 tours max]
-        M[LLM qwen3-vl-4b-instruct<br/>llama.cpp, LLAMACPP_HOST] -- demande d'outil --> V{Registre d'outils<br/>nom connu ? arguments valides ?}
+        M[LLM qwen3-vl-4b-instruct<br/>llama.cpp, LLAMACPP_HOST<br/>via LangChain ChatOpenAI] -- demande d'outil --> V{Registre d'outils<br/>nom connu ? arguments valides ?}
         V -- non --> E["{erreur: ...} renvoyé au modèle"] --> M
         V -- oui --> T[chercher_produit]
         V -- oui --> TD[chercher_document]
@@ -68,7 +68,8 @@ flowchart TD
 | Composant | Rôle | Où | État |
 |---|---|---|---|
 | Configuration | serveur et modèle depuis l'environnement : `LLAMACPP_HOST`, `LLM_MODEL` (llama.cpp, ADR 0002) ; ou `LLM_PROVIDER=ollama` / `api` | `assistant/config.py` | branché |
-| Rôle du modèle | prompt système et réglages (température 0) | `assistant_behavior.txt`, `assistant/behavior.py` | branché |
+| Rôle du modèle | prompt système et réglages (température 0) ; consignes de chaque outil dans son fichier annexe, insérées à `{OUTILS}` si l'outil est branché | `assistant_behavior.txt`, `assistant/behavior.py`, `tools/<module>.txt` | branché |
+| Modèle (LangChain) | l'assistant appelle le modèle via `ChatOpenAI` (point d'accès compatible OpenAI : llama.cpp, Ollama ou API) ; la réponse est convertie en `ModelReply` (texte sans `<think>`, appels d'outil en JSON texte, appels illisibles gardés pour que le registre renvoie une erreur, tokens, coût). Seul le transport change : l'enchaînement reste dans `agent.py`. Le scanner garde le client `openai` (images, `response_format`) | `assistant/lc_model.py` | branché |
 | Boucle d'outils | appels au modèle, exécution des outils, tours bornés, réponse sans outil au dernier tour | `assistant/agent.py` | branché |
 | Registre d'outils (plugins) | découvre les modules de `tools/` ; refuse un outil inconnu ; ne lève jamais d'exception | `tools/__init__.py`, `tools/base.py` | branché |
 | `chercher_produit` | contrat imposé : `nom` / `code` / `limite`, statut `ok` / `ambigu` / `introuvable`, `null` jamais 0 | `tools/search_product.py` | branché |

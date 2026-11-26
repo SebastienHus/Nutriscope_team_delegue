@@ -35,7 +35,7 @@ ALLOWED_ARGUMENTS = ("nom", "code", "limite")
 DEFAULT_LIMIT = 3
 MAX_LIMIT = 5
 MAX_NAME_LENGTH = 120
-BARCODE = re.compile(r"^\d{8,14}$")
+BARCODE = re.compile(r"^\d{8,13}$")
 
 
 class SearchProductTool(Tool):
@@ -82,7 +82,7 @@ class SearchProductTool(Tool):
                 raise ToolError("`code` must be a string of digits, e.g. \"3017620422003\"")
             code = re.sub(r"[\s-]", "", code) or None
             if code and not BARCODE.match(code):
-                raise ToolError("`code` must contain 8 to 14 digits only")
+                raise ToolError("`code` must contain 8 to 13 digits only")
 
         if not name and not code:
             raise ToolError("give at least `nom` or `code`")

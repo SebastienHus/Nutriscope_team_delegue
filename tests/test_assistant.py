@@ -1,7 +1,7 @@
-"""Boucle de l'assistant et garde-fous, avec un FAUX client de modèle (aucun vrai modèle)."""
+"""Boucle de l'assistant et garde-fous, avec un FAUX modèle LangChain (aucun vrai modèle)."""
 
 import pytest
-from fakes import FAKE_BEHAVIOR, FAKE_CONFIG, FakeChatClient, fake_catalog, text_reply, tool_reply
+from fakes import FAKE_BEHAVIOR, FAKE_CONFIG, FakeChatModel, fake_catalog, text_reply, tool_reply
 
 from nutriscope.assistant import Assistant, load_behavior
 from nutriscope.assistant.config import load_config, ollama_host
@@ -10,9 +10,9 @@ from nutriscope.tools import ToolContext, ToolRegistry
 
 
 def make_assistant(replies, **kwargs):
-    client = FakeChatClient(replies)
+    model = FakeChatModel(replies=replies)
     registry = ToolRegistry.discover(ToolContext(catalog=fake_catalog()))
-    return Assistant(registry, client=client, config=FAKE_CONFIG, behavior=FAKE_BEHAVIOR, **kwargs), client
+    return Assistant(registry, model=model, config=FAKE_CONFIG, behavior=FAKE_BEHAVIOR, **kwargs), model
 
 
 # --- configuration -------------------------------------------------------------
@@ -44,6 +44,37 @@ def test_behavior_file_is_the_nutriscope_role():
     assert behavior.temperature == 0
     assert "NutriScope" in behavior.prompt and "chercher_produit" in behavior.prompt
     assert not behavior.prompt.startswith("TEMPERATURE")
+    assert "{OUTILS}" in behavior.prompt and "[OUTIL " not in behavior.prompt   # consignes d'outils : fichiers annexes
+
+
+def test_every_plugin_brings_its_instructions():
+    from nutriscope.tools import list_products, search_document, search_product, substitutes
+
+    for module in (list_products, search_document, search_product, substitutes):
+        tool_class = next(c for c in vars(module).values()
+                          if isinstance(c, type) and c.__module__ == module.__name__ and hasattr(c, "execute"))
+        tool = tool_class.__new__(tool_class)   # pas besoin de dépendances pour lire le fichier annexe
+        assert tool.prompt_section().startswith(f"[OUTIL {tool.name}]\n- ")
+
+
+def test_system_prompt_only_has_plugged_tools():
+    registry = ToolRegistry.discover(ToolContext(catalog=fake_catalog()), enabled=["chercher_produit"])
+    prompt = load_behavior().system_prompt(registry.prompt_sections())
+    assert "[OUTIL chercher_produit]" in prompt and "statut \"ambigu\"" in prompt
+    assert "[OUTIL substituer]" not in prompt and "{OUTILS}" not in prompt
+
+
+def test_system_prompt_without_tools_or_placeholder():
+    behavior = load_behavior()
+    assert "{OUTILS}" not in behavior.system_prompt("") and "\n\n\n" not in behavior.system_prompt("")
+    assert FAKE_BEHAVIOR.system_prompt("[OUTIL x]\n- y").endswith("[OUTIL x]\n- y")   # ajoutées à la fin
+
+
+def test_assistant_sends_tool_instructions_to_the_model():
+    registry = ToolRegistry.discover(ToolContext(catalog=fake_catalog()), enabled=["chercher_produit"])
+    model = FakeChatModel(replies=[text_reply("Bonjour.")])
+    assistant = Assistant(registry, model=model, config=FAKE_CONFIG, behavior=load_behavior())
+    assert "[OUTIL chercher_produit]" in assistant.system_prompt
 
 
 # --- garde-fous ------------------------------------------------------------------
@@ -79,25 +110,25 @@ def test_numbers_must_come_from_the_facts():
 # --- boucle --------------------------------------------------------------------------
 
 def test_medical_refusal_does_not_call_the_model():
-    assistant, client = make_assistant([])
+    assistant, model = make_assistant([])
     answer = assistant.ask("Je suis diabétique, puis-je manger du Nutella ?")
-    assert answer.outcome == "refused_medical" and client.requests == []
+    assert answer.outcome == "refused_medical" and model.requests == []
 
 
 def test_tool_call_then_grounded_answer():
-    assistant, client = make_assistant([
+    assistant, model = make_assistant([
         tool_reply("chercher_produit", {"nom": "pâte à tartiner"}),
         text_reply("Nutri-Score E, 56,3 g de sucres pour 100 g. Données : Open Food Facts."),
     ])
     answer = assistant.ask("Quel est le Nutri-Score de la pâte à tartiner ?")
     assert answer.outcome == "answered" and answer.model_calls == 2
     assert answer.tool_calls[0].result["statut"] == "ok"
-    tool_message = client.requests[1]["messages"][-1]
-    assert tool_message["role"] == "tool" and tool_message["tool_call_id"] == "call_1"
+    tool_message = model.requests[1]["messages"][-1]
+    assert tool_message.type == "tool" and tool_message.tool_call_id == "call_1"
 
 
 def test_invalid_tool_request_is_reported_to_the_model():
-    assistant, client = make_assistant([
+    assistant, model = make_assistant([
         tool_reply("chercher_produit", '{"nom": "x", "rayon": "y"}'),
         tool_reply("effacer_tout", "{}", call_id="call_2"),
         text_reply("Je n'ai pas trouvé ce produit."),
@@ -107,13 +138,27 @@ def test_invalid_tool_request_is_reported_to_the_model():
     assert answer.outcome == "answered"
 
 
+def test_unreadable_tool_arguments_are_reported_to_the_model():
+    # JSON cassé : l'erreur du registre doit revenir au modèle au tour suivant, sans faire échouer
+    # la reconversion de l'historique par LangChain (sinon : « service indisponible »)
+    assistant, model = make_assistant([
+        tool_reply("chercher_produit", '{"nom": "x"'),
+        text_reply("Je n'ai pas trouvé ce produit."),
+    ])
+    answer = assistant.ask("Cherche x")
+    assert answer.outcome == "answered" and answer.model_calls == 2
+    assert "erreur" in answer.tool_calls[0].result
+    tool_message = model.requests[1]["messages"][-1]
+    assert tool_message.type == "tool" and "erreur" in tool_message.content
+
+
 def test_loop_cannot_run_forever():
     replies = [tool_reply("chercher_produit", {"nom": "biscuit"}, call_id=f"c{i}") for i in range(3)]
     replies.append(text_reply("Plusieurs biscuits correspondent."))
-    assistant, client = make_assistant(replies, max_tool_rounds=3)
+    assistant, model = make_assistant(replies, max_tool_rounds=3)
     answer = assistant.ask("biscuit ?")
     assert answer.model_calls == 4
-    assert "tools" not in client.requests[-1]          # dernier tour : le modèle doit répondre en texte
+    assert "tools" not in model.requests[-1]          # dernier tour : le modèle doit répondre en texte
 
 
 def test_invented_number_gets_one_review_then_fallback():
@@ -172,8 +217,8 @@ class FakeDocuments:
 def make_rag_assistant(replies):
     documents = FakeDocuments()
     registry = ToolRegistry.discover(ToolContext(catalog=fake_catalog(), documents=documents))
-    client = FakeChatClient(replies)
-    return Assistant(registry, client=client, config=FAKE_CONFIG, behavior=FAKE_BEHAVIOR), documents
+    model = FakeChatModel(replies=replies)
+    return Assistant(registry, model=model, config=FAKE_CONFIG, behavior=FAKE_BEHAVIOR), documents
 
 
 def test_document_not_found_gives_a_fixed_answer():
@@ -263,12 +308,12 @@ class FakeListCatalog:
 def test_a_list_question_is_not_asked_back(found, outcome):
     registry = ToolRegistry.discover(ToolContext(catalog=FakeListCatalog(found)))
     assert "lister_produits" in registry.names
-    client = FakeChatClient([
+    model = FakeChatModel(replies=[
         tool_reply("chercher_produit", {"nom": "biscuit fourré"}),                         # ambigu
         tool_reply("lister_produits", {"mots": ["biscuit", "fourré"]}, call_id="call_2"),
         text_reply("Deux biscuits fourrés du catalogue NutriScope, tous deux notés D."),
     ])
-    assistant = Assistant(registry, client=client, config=FAKE_CONFIG, behavior=FAKE_BEHAVIOR)
+    assistant = Assistant(registry, model=model, config=FAKE_CONFIG, behavior=FAKE_BEHAVIOR)
     answer = assistant.ask("Quels biscuits fourrés avez-vous ?")
     assert answer.outcome == outcome   # liste rendue : pas de question ; liste vide : l'ambiguïté reste
 
@@ -293,11 +338,11 @@ class FakeRouter:
 def test_answer_from_memory_on_a_product_triggers_a_product_search():
     documents = FakeDocuments()
     registry = ToolRegistry.discover(ToolContext(catalog=fake_catalog(), documents=documents))
-    client = FakeChatClient([
+    model = FakeChatModel(replies=[
         text_reply("Le yaourt nature a 3 g de sucres."),                       # mémoire : 3 inventé
         text_reply("La teneur en sucres n'est pas renseignée. Données : Open Food Facts."),
     ])
-    assistant = Assistant(registry, client=client, config=FAKE_CONFIG, behavior=FAKE_BEHAVIOR,
+    assistant = Assistant(registry, model=model, config=FAKE_CONFIG, behavior=FAKE_BEHAVIOR,
                           router=FakeRouter("sheets"))
     answer = assistant.ask("yaourt nature")
     assert [trace.name for trace in answer.tool_calls] == ["chercher_produit"]

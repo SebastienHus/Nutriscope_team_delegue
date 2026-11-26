@@ -1,0 +1,12 @@
+[
+  {
+    "nom": "bon_pourquoi_mieux_bio",
+    "description": "Scénario imposé par le TP 21",
+    "tours": [
+      {"question": "Le Nutella est-il bon ?", "outil_attendu": "chercher_produit"},
+      {"question": "Pourquoi ?", "outil_attendu": null},
+      {"question": "Propose mieux", "outil_attendu": "substituer"},
+      {"question": "Et en bio ?", "outil_attendu": "substituer"}
+    ]
+  }
+]

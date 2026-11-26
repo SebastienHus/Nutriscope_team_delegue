@@ -37,7 +37,8 @@ from typing import Any, Callable
 from ..tools import ToolContext, ToolError, ToolRegistry, parse_arguments
 from ..tools.search_product import MAX_NAME_LENGTH
 from .behavior import Behavior, load_behavior
-from .client import ModelReply, chat, describe_error, make_client
+from .client import ModelReply, describe_error, make_client
+from .lc_model import chat_lc, make_chat_model
 from .config import LLMConfig, load_config
 from .guards import medical_refusal, mentions_unverified, unsupported_numbers
 
@@ -94,6 +95,12 @@ class AssistantAnswer:
               f"tokens={self.input_tokens}+{self.output_tokens} latence={self.latency_s:.1f} s"
               + (f" coût={self.cost:.6f} $" if self.cost else "")
               + (f" nombres écartés={self.unsupported_numbers}" if self.unsupported_numbers else ""))
+
+
+def _content(message: Any) -> str:
+    """Texte d'un message d'historique, qu'il soit un message LangChain ou un dict OpenAI."""
+    content = message.get("content") if isinstance(message, dict) else getattr(message, "content", "")
+    return content if isinstance(content, str) else ""
 
 
 def grounded_summary(tool_results: list[dict[str, Any]], scan: dict[str, Any] | None = None) -> str:
@@ -166,7 +173,7 @@ class Assistant:
     def __init__(self, registry: ToolRegistry, client=None, config: LLMConfig | None = None,
                  behavior: Behavior | None = None, scanner: Callable[[Any], dict] | None = None,
                  max_tool_rounds: int = 3, max_calls_per_round: int = 4, max_review_rounds: int = 1,
-                 router: Any = None):
+                 router: Any = None, model=None):
         self.registry = registry
         # Offre closest_collection(question) -> "sheets" | "documents" (RagIndex) : choisit l'outil que
         # l'agent lance lui-même quand le modèle a répondu de mémoire. Sans lui : chercher_document.
@@ -174,6 +181,9 @@ class Assistant:
         self.config = config or load_config()
         self.client = client if client is not None else make_client(self.config)
         self.behavior = behavior or load_behavior()
+        # Rôle commun + consignes des seuls outils branchés (fichiers annexes des plugins)
+        self.system_prompt = self.behavior.system_prompt(registry.prompt_sections())
+        self.model = model if model is not None else make_chat_model(self.config, self.behavior.temperature, self.behavior.max_tokens)
         self.scanner = scanner
         self.max_tool_rounds = max_tool_rounds
         self.max_calls_per_round = max_calls_per_round
@@ -185,10 +195,14 @@ class Assistant:
         l'environnement. ``chercher_document`` n'est branché que si le catalogue sait aussi chercher dans
         les documents (pas un ``InMemoryCatalog`` de test)."""
         from ..catalog import default_catalog
+        from ..tools.substitutes import load_engine
 
         catalog = catalog if catalog is not None else default_catalog()
         documents = catalog if hasattr(catalog, "search_documents") else None
-        registry = ToolRegistry.discover(ToolContext(catalog=catalog, documents=documents))
+        engine = load_engine()
+        registry = ToolRegistry.discover(
+            ToolContext(catalog=catalog, documents=documents, extra={"substitution": engine})
+        )
         config = kwargs.pop("config", None) or load_config()
         client = kwargs.pop("client", None) or make_client(config)
         scanner = None
@@ -217,7 +231,7 @@ class Assistant:
 
     # ------------------------------------------------------------------
 
-    def ask(self, question: str, image: Any = None, history: list[dict[str, Any]] | None = None,
+    def ask(self, question: str, image: Any = None, history: list | None = None,
             face: Any = None) -> AssistantAnswer:
         """
         Répond à une question, éventuellement sur une photo (``image`` : tableau nutritionnel,
@@ -240,7 +254,7 @@ class Assistant:
         answer.output_tokens += reply.output_tokens
         answer.cost += reply.cost
 
-    def _ask(self, question: str, image: Any, history: list[dict[str, Any]], answer: AssistantAnswer,
+    def _ask(self, question: str, image: Any, history: list, answer: AssistantAnswer,
              face: Any = None) -> None:
         question = (question or "").strip()[:MAX_QUESTION_LENGTH]
 
@@ -250,9 +264,11 @@ class Assistant:
             answer.text, answer.outcome = refusal, "refused_medical"
             return
 
-        facts: list[Any] = [question]
+        # L'historique est un fait : ses réponses ont passé la revue des chiffres au tour où elles ont été
+        # écrites (« Pourquoi ? » se répond avec les valeurs du tour précédent, sans rappeler l'outil)
+        facts: list[Any] = [question, *(_content(message) for message in history)]
         tool_results: list[dict[str, Any]] = []
-        messages = [{"role": "system", "content": self.behavior.prompt}, *history]
+        messages = [{"role": "system", "content": self.system_prompt}, *history]
 
         # 2. Photo : le scanner tourne avant la boucle, son résultat est une donnée pour le modèle
         if image is not None and self.scanner is not None:
@@ -267,9 +283,8 @@ class Assistant:
         review_rounds = 0
         for round_index in range(self.max_tool_rounds + 1 + self.max_review_rounds):
             tools_allowed = round_index < self.max_tool_rounds
-            reply = chat(self.client, self.config, messages,
-                         tools=self.registry.schemas() if tools_allowed else None,
-                         temperature=self.behavior.temperature, max_tokens=self.behavior.max_tokens)
+            reply = chat_lc(self.model, self.config, messages,
+                         tools=self.registry.schemas() if tools_allowed else None)
             self._record(answer, reply)
 
             if reply.tool_calls and tools_allowed:

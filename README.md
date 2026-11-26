@@ -185,6 +185,49 @@ attendue), ou `--date` pour produire un nouvel export daté.
 
 4. `git status` ne montre aucun fichier de données.
 
+## Commandes par script
+
+Une commande type par point d'entrée, depuis la racine du dépôt, venv activé. Chaque
+script accepte `--help` pour la liste complète de ses options.
+
+### Discuter avec l'assistant
+
+Prérequis : la stack Docker démarrée (serveur LLM, base PostgreSQL, Chroma), voir
+[Lancement Docker](#lancement-docker). L'assistant répond à **une question par commande**
+(pas de mode conversation) :
+
+```bash
+python -m nutriscope.llm_call --question "Quel est le Nutri-Score du Nutella ?"
+python -m nutriscope.llm_call --photo data/photos/10_3608580065340_etiquette.jpg   # lecture d'étiquette (vision)
+python -m nutriscope.llm_call                                                    # état du serveur + un appel outillé
+```
+
+### Données, RAG et évaluation
+
+| Script                                    | Commande type                                                                      | Rôle                                                   |
+| ----------------------------------------- | ---------------------------------------------------------------------------------- | ------------------------------------------------------ |
+| `nutriscope.pipeline`                     | `python -m nutriscope.pipeline all`                                                | pipeline complet (voir plus haut)                      |
+| `nutriscope.create_database`              | `python -m nutriscope.create_database`                                             | crée (ou réinitialise) le schéma PostgreSQL, sans données |
+| `nutriscope.load_lot`                     | `python -m nutriscope.load_lot`                                                    | ajoute le lot de l'atelier scanner (`data/catalogue_off_lot.csv`) à la base |
+| `nutriscope.storage.convert_parquet`      | `python -m nutriscope.storage.convert_parquet`                                     | catalogue nettoyé -> Parquet partitionné par rayon     |
+| `nutriscope.storage.export_features`      | `python -m nutriscope.storage.export_features`                                     | export d'entraînement figé (`--force` pour réécrire)   |
+| `nutriscope.corpus.sheets`                | `python -m nutriscope.corpus.sheets`                                               | fiches produits du RAG -> `data/sheets/`               |
+| `nutriscope.corpus.scraping`              | `python -m nutriscope.corpus.scraping`                                             | documents de référence du RAG -> `data/documents/`     |
+| `nutriscope.rag.index`                    | `python -m nutriscope.rag.index`                                                   | indexe fiches et documents dans Chroma                 |
+| `nutriscope.rag.search`                   | `python -m nutriscope.rag.search "comment est calculé le Nutri-Score ?"`            | recherche directe dans l'index, sans LLM               |
+| `nutriscope.evaluation`                   | `python -m nutriscope.evaluation generate --version rag_v1`                        | génère les réponses du jeu d'évaluation                |
+| `nutriscope.evaluation`                   | `python -m nutriscope.evaluation judge --version rag_v1`                           | note ces réponses avec le modèle juge                  |
+| `src/images_bucket/download_images.py`    | `python src/images_bucket/download_images.py --aisles sodas biscuits fromages`     | photos du TP 17 (`--list` pour les rayons)             |
+
+### Scripts d'exploitation (`scripts/`)
+
+| Script                       | Commande type                                  | Rôle                                                    |
+| ---------------------------- | ---------------------------------------------- | ------------------------------------------------------- |
+| `init-secrets.ps1`           | `.\scripts\init-secrets.ps1`                   | crée `.env` et `secrets/*.txt` (Windows)                |
+| `init-secrets.sh`            | `sh scripts/init-secrets.sh`                   | idem sous Linux / macOS / Git Bash                      |
+| `check.py`                   | `python scripts/check.py --runtime`            | vérifie la configuration Compose et la stack lancée     |
+| `pull-images.sh`             | `sh scripts/pull-images.sh`                    | pré-télécharge toutes les images Docker                 |
+
 ## Notebooks
 
 Après `pip install -e .`, choisir le noyau du `.venv` dans Jupyter ou VS Code :
