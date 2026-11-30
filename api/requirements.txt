@@ -1,6 +1,31 @@
-fastapi==0.115.6
-uvicorn==0.34.0
+# Versions épinglées sur le venv de l'équipe (Python 3.12) ; bibliothèques de boosting : versions du TP 15.
+# Installation : pip install -r requirements.txt && pip install -e .
+
+# Données et stockage
+pandas==3.0.6
+numpy==2.5.3
+scipy==1.18.1
+pyarrow==26.0.0
+pandera==0.34.1
+scikit-learn==1.9.1
+
+# API (src/nutriscope_api) : fastapi[standard] apporte uvicorn ; métriques Prometheus sur /metrics
+fastapi[standard]==0.165.0
+uvicorn==0.54.0
 httpx==0.28.1
-psycopg2-binary==2.9.10
-prometheus-client==0.21.1
-pydantic==2.10.4
+pydantic-settings==2.16.3
+prometheus-client==0.26.0
+
+# Base PostgreSQL
+sqlalchemy==2.1.4
+psycopg[binary]==3.3.6
+
+# Assistant
+openai==3.51.0
+langchain-core==1.8.4
+langchain-openai==1.8.5
+langgraph==1.2.20
+pydantic==2.14.0
+requests==2.34.2
+chromadb-client==1.5.9
+

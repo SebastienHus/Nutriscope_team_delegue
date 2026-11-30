@@ -9,6 +9,16 @@ pyarrow==26.0.0
 duckdb==1.5.6
 pandera==0.34.1
 
+# API (src/nutriscope_api) : fastapi[standard] apporte uvicorn ; métriques Prometheus sur /metrics
+fastapi[standard]==0.165.0
+uvicorn==0.54.0
+httpx==0.28.1
+pydantic-settings==2.16.3
+prometheus-client==0.26.0
+
+# Front (TP 24)
+streamlit==1.67.0
+
 # Base PostgreSQL
 sqlalchemy==2.1.4
 sqlalchemy-utils==0.43.0
@@ -21,7 +31,6 @@ seaborn==0.13.2
 umap-learn==0.5.12
 nbconvert==7.17.1
 ipykernel==7.4.0
-kneed==0.9.0
 
 # Machine learning
 scikit-learn==1.9.1

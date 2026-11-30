@@ -193,16 +193,18 @@ class Assistant:
         self.max_review_rounds = max_review_rounds
 
     @classmethod
-    def from_env(cls, catalog=None, with_scanner: bool = True, **kwargs) -> "Assistant":
+    def from_env(cls, catalog=None, with_scanner: bool = True, substitution_engine=None,
+                 **kwargs) -> "Assistant":
         """Index du RAG (fiches et documents), tous les plugins de ``nutriscope.tools``, modèle lu dans
         l'environnement. ``chercher_document`` n'est branché que si le catalogue sait aussi chercher dans
-        les documents (pas un ``InMemoryCatalog`` de test)."""
+        les documents (pas un ``InMemoryCatalog`` de test). ``substitution_engine`` : un moteur déjà ajusté
+        (celui de l'API), pour ne pas l'ajuster une seconde fois ; à défaut, ``load_engine()``."""
         from ..catalog import default_catalog
         from ..tools.substitutes import load_engine
 
         catalog = catalog if catalog is not None else default_catalog()
         documents = catalog if hasattr(catalog, "search_documents") else None
-        engine = load_engine()
+        engine = substitution_engine if substitution_engine is not None else load_engine()
         registry = ToolRegistry.discover(
             ToolContext(catalog=catalog, documents=documents, extra={"substitution": engine})
         )

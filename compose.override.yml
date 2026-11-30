@@ -8,8 +8,8 @@ services:
     environment:
       LOG_LEVEL: DEBUG
     volumes:
-      - ./api/app:/app/app:ro     # hot-reload du code (bind mount)
-      - ./api/tests:/app/tests:ro
+      - ./src:/app/src:ro     # hot-reload du code (bind mount)
+      - ./tests:/app/tests:ro
     ports:
       - "127.0.0.1:8000:8000"
 

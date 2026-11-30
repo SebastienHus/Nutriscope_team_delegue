@@ -253,7 +253,7 @@ services:
         limits:
           cpus: "${CHROMA_CPUS:-2.0}"
           memory: ${CHROMA_MEMORY:-2G}
-          pids: 500
+          pids: 1024   # tokio : threads dimensionnés sur les cœurs de l'hôte + réservoir bloquant (512 max)
 
   # ---------- API ----------
   api:
@@ -261,18 +261,18 @@ services:
       file: compose.common.yml
       service: hardened
     build:
-      context: ./api
+      context: .
+      dockerfile: api/Dockerfile
       target: runner
     image: llm-stack/api:${APP_VERSION:-dev}
     environment:
-      DB_HOST: db
-      DB_NAME: ${POSTGRES_DB:-llmapp}
-      DB_USER: ${POSTGRES_USER:-llmapp}
-      DB_PASSWORD_FILE: /run/secrets/db_password
-      LLM_URL: http://llm:8080
-      LLM_MODEL: ${LLM_MODEL:-qwen3-vl-4b-instruct}
-      LLM_TIMEOUT: ${LLM_TIMEOUT:-300}
-      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      POSTGRES_HOST: db
+      POSTGRES_USER: ${POSTGRES_USER:-llmapp}
+      POSTGRES_PASSWORD_FILE: /run/secrets/db_password
+      NUTRISCOPE_DB: nutriscope
+      LLAMACPP_HOST: http://llm:8080
+      CHROMA_HOST: http://chroma:8000
+      OLLAMA_HOST: http://ollama:11434
     secrets:
       - db_password
     tmpfs:
@@ -281,6 +281,8 @@ services:
       db:
         condition: service_healthy
       llm:
+        condition: service_healthy
+      chroma:
         condition: service_healthy
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/health/live', timeout=2)"]
@@ -293,7 +295,7 @@ services:
       resources:
         limits:
           cpus: "1.0"
-          memory: 512M
+          memory: 1G
           pids: 200
 
   # ---------- Front web (nginx non-root) ----------
