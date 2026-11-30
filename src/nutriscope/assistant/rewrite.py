@@ -31,7 +31,7 @@ log = logging.getLogger(__name__)
 
 REWRITE_PROMPT_PATH = Path(__file__).resolve().parent / "rewrite_prompt.txt"
 MAX_REWRITE_LENGTH = 300            # au-delà, le modèle a répondu au lieu de réécrire
-_BARCODE = re.compile(r"(?<!\d)\d{8,14}(?!\d)")
+_BARCODE = re.compile(r"(?<!\d)\d{8,13}(?!\d)")
 _ROLES = {"human": "Utilisateur", "user": "Utilisateur", "ai": "Assistant", "assistant": "Assistant"}
 
 

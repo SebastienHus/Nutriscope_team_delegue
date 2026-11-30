@@ -8,5 +8,13 @@
       {"question": "Propose mieux", "outil_attendu": "substituer"},
       {"question": "Et en bio ?", "outil_attendu": "substituer"}
     ]
+  },
+  {
+    "nom": "recherche_produit",
+    "description": "Scénario de recherche d'un produit",
+    "tours": [
+      {"question": "Quels sont les biscuits les moins sucrés ?", "outil_attendu": "lister_produits"},
+      {"question": "Y a-t-il une alternative végane ?", "outil_attendu": "substituer"}
+    ]
   }
 ]
