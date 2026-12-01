@@ -237,6 +237,7 @@ services:
     image: chromadb/chroma:${CHROMA_VERSION:-1.5.9}
     environment:
       ANONYMIZED_TELEMETRY: "FALSE"          # aucune télémétrie (le réseau est interne de toute façon)
+      RAYON_NUM_THREADS: "${CHROMA_CPUS_INT:-2}"   # pool du compactor aligné sur la limite CPU
     volumes:
       - chroma_data:/data                    # persist_path du /config.yaml de l'image
     tmpfs:
@@ -253,7 +254,7 @@ services:
         limits:
           cpus: "${CHROMA_CPUS:-2.0}"
           memory: ${CHROMA_MEMORY:-2G}
-          pids: 1024   # tokio : threads dimensionnés sur les cœurs de l'hôte + réservoir bloquant (512 max)
+          pids: 4096
 
   # ---------- API ----------
   api:
@@ -289,13 +290,13 @@ services:
       interval: 10s
       timeout: 3s
       retries: 5
-      start_period: 10s
+      start_period: 180s   # moteur de substitution ajusté sur tout PostgreSQL au démarrage (≈ 90 s mesurées)
     networks: [frontend, backend, inference, observability]
     deploy:
       resources:
         limits:
           cpus: "1.0"
-          memory: 1G
+          memory: 2G       # ≈ 600 Mo pour le moteur de substitution (1 M produits) + l'assistant
           pids: 200
 
   # ---------- Front web (nginx non-root) ----------

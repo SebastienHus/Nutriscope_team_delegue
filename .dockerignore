@@ -2,6 +2,5 @@
 !src/
 !tests/api/
 !api/requirements*.txt
-!data/clean/echantillon_france.csv
 **/__pycache__
 **/*.pyc

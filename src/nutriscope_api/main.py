@@ -89,15 +89,11 @@ def create_app(settings: Settings | None = None, *,
     settings = settings or get_settings()
     log = setup_logging(settings.log_level)
 
-    def default_substitution(current: Settings) -> Any:
-        return build_engine(current.substitution_catalog_path)
-
     def default_assistant(substitution_engine: Any) -> Any:
         from nutriscope.assistant.agent import Assistant  # import tardif : langchain ne charge qu'à la 1re question
 
         return Assistant.from_env(with_scanner=False, substitution_engine=substitution_engine)
 
-    make_substitution = substitution_factory or default_substitution
     make_assistant = assistant_factory or default_assistant
 
     @asynccontextmanager
@@ -107,7 +103,9 @@ def create_app(settings: Settings | None = None, *,
         application.state.engine = create_db_engine(settings.database_url,
                                                     connect_timeout_s=settings.db_connect_timeout_s)
         started = time.perf_counter()
-        application.state.substitution_engine = make_substitution(settings)
+        # Ajusté sur le catalogue PostgreSQL (≈ 90 s sur la base complète, cf. services/substitution.py)
+        application.state.substitution_engine = (substitution_factory(settings) if substitution_factory
+                                                 else build_engine(application.state.engine))
         substitution_s = time.perf_counter() - started
         engine = application.state.substitution_engine
         application.state.assistant_provider = AssistantProvider(lambda: make_assistant(engine))

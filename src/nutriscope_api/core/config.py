@@ -29,7 +29,6 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy import URL
 
 from nutriscope.options import DEFAULT_DB_PASSWORD_FILE, ENV_FILE
-from nutriscope.tools.substitutes import DEFAULT_CATALOG
 
 
 class Settings(BaseSettings):
@@ -56,8 +55,6 @@ class Settings(BaseSettings):
     db_connect_timeout_s: int = Field(default=5, ge=1, description="Au-delà, la base est déclarée indisponible (503).")
 
     # --- Briques métier ---------------------------------------------------------------------
-    substitution_catalog_path: Path = DEFAULT_CATALOG
-    """Le CSV sur lequel le moteur de substitution est ajusté au démarrage (le même que l'outil de l'assistant)."""
     substitutes_max: int = Field(default=10, ge=1, le=50, description="Nombre maximal de substituts par appel.")
 
     # --- Front ---------------------------------------------------------------------------

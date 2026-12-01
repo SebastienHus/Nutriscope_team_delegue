@@ -50,7 +50,7 @@ def get_session(engine: Annotated[Engine, Depends(get_engine)]) -> Iterator[Sess
 
 
 def get_substitution_engine(request: Request) -> SubstitutionEngine | None:
-    """Le moteur ajusté au démarrage, ou ``None`` si son catalogue manquait (le service répondra 503)."""
+    """Le moteur ajusté au démarrage, ou ``None`` si la base était injoignable au démarrage (le service répondra 503)."""
     return request.app.state.substitution_engine
 
 
