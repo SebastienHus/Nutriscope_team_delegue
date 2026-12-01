@@ -149,11 +149,12 @@ def test_short_words_match_word_starts_only():
 
 
 def test_sql_normalize_text_matches_python():
-    """Les index de recherche portent sur `normalize_text` du DDL : même table de correspondance qu'en Python."""
+    """Les index de recherche portent sur `normalize_text` de la migration initiale : même table qu'en Python."""
     from nutriscope.catalog import _ACCENTED, _PLAIN
-    from nutriscope.options import ROOT_PATH
+    from nutriscope.db.migrate import MIGRATIONS_PATH
 
-    ddl = " ".join((ROOT_PATH / "schema_nutriscope.sql").read_text(encoding="utf-8").split())
+    initial = next((MIGRATIONS_PATH / "versions").glob("0001_*.py"))
+    ddl = " ".join(initial.read_text(encoding="utf-8").split())
     assert f"translate(lower(coalesce(value, '')), '{_ACCENTED}', '{_PLAIN}')" in ddl
 
 

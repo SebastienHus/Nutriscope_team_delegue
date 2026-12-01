@@ -3,8 +3,9 @@ Création et chargement de la base PostgreSQL NutriScope.
 
 La base ne reçoit que la sortie de `cleaning.clean()` :
 - `load_products` refuse un DataFrame dont les codes-barres sont manquants ou non uniques ;
-- le DDL (`schema_nutriscope.sql`) porte des contraintes CHECK reprenant les bornes de
-  `schema.py` (0–100 g, 0–900 kcal, grades autorisés, code officiel) ;
+- le schéma (`nutriscope.db.models`, appliqué par les migrations Alembic) porte des contraintes
+  CHECK construites à partir des constantes de `schema.py` (0–100 g, 0–900 kcal, grades
+  autorisés, code officiel) ;
 - le chargement se fait dans une seule transaction : tout ou rien ;
 - les tables sont remplies par `COPY … FROM STDIN` (chargement en masse de PostgreSQL,
   via psycopg 3), clés étrangères retirées pendant la copie puis recréées : PostgreSQL les
@@ -32,16 +33,14 @@ import os
 import sys
 
 import pandas as pd
-import sqlparse
 from psycopg import sql
-from sqlalchemy import URL, create_engine, text
+from sqlalchemy import create_engine, text
 from sqlalchemy.engine import Engine
 from sqlalchemy_utils import create_database, database_exists
 
-from .options import (CONFIG_PATH, DB_PASSWORD_ENV, DEFAULT_DB_PASSWORD_FILE, ROOT_PATH, db_credentials,
-                      read_options)
+from .db import migrate
+from .options import CONFIG_PATH, DB_PASSWORD_ENV, DEFAULT_DB_PASSWORD_FILE, db_credentials, read_options
 
-SQL_SCHEMA_PATH = ROOT_PATH / "schema_nutriscope.sql"
 COPY_CHUNKSIZE = 100_000              # lignes converties puis envoyées à COPY par bloc
 INTEGER_TYPES = {"smallint", "integer", "bigint"}
 DECIMAL_TYPES = {"numeric", "real", "double precision"}
@@ -108,27 +107,14 @@ RELATIONSHIPS = {
 
 def init_database(config: dict, username: str, password: str,
                   host: str = "localhost", port: int = 5432) -> Engine:
-    """Crée la base si besoin et (re)joue le DDL `schema_nutriscope.sql` (script rejouable)."""
-    url = URL.create(
-        "postgresql+psycopg",
-        username=username,
-        password=password,
-        host=host,
-        port=port,
-        database=config["database"]["name"],
-    )
+    """Crée la base si besoin, puis (ré)initialise son schéma : tables vidées et recréées par les
+    migrations Alembic (`nutriscope.db.migrate.reset`). Toutes les données sont supprimées."""
+    url = migrate.database_url(config["database"]["name"], username, password, host, port)
     engine = create_engine(url)
     if not database_exists(engine.url):
         create_database(engine.url)
-
-    statements = [statement for statement in sqlparse.split(SQL_SCHEMA_PATH.read_text(encoding="utf-8"))
-                  if statement.strip()]
-    # engine.begin() ouvre une transaction et valide (COMMIT) à la fin du bloc
-    with engine.begin() as connection:
-        with connection.connection.cursor() as cursor:
-            for statement in statements:
-                cursor.execute(statement)
-    print(f"Schéma créé : {len(statements)} instructions SQL exécutées.")
+    migrate.reset(engine)
+    print(f"Schéma créé : révision Alembic {migrate.current_revision(engine)}.")
     return engine
 
 

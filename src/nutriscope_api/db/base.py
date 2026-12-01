@@ -5,9 +5,9 @@ de l'application (``main.py``), et rangé dans ``app.state.engine`` ; chaque req
 ensuite une connexion, par une ``Session`` ORM ouverte pour la durée de la requête HTTP
 (``api/deps.py``).
 
-Pas de ``create_all`` : le schéma appartient à ``schema_nutriscope.sql`` et la base est remplie
-par le pipeline (``nutriscope.create_database``). L'API ne fait que **lire**, à travers les
-classes ORM de ``db/models.py`` (une description des tables, pas leur définition).
+Pas de ``create_all`` ni de migration ici : le schéma est décrit par ``nutriscope.db.models``,
+créé par les migrations Alembic du pipeline (``nutriscope.db.migrate``), et la base est remplie
+par l'étape ``load_database``. L'API ne fait que **lire**, à travers ces mêmes classes ORM.
 
 Créer l'``Engine`` n'ouvre aucune connexion : l'API démarre même si la base est arrêtée, et
 répond 503 aux routes qui en ont besoin (``core/errors.py``).

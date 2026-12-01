@@ -217,6 +217,7 @@ python -m nutriscope.assistant.scenarios --no-rewrite                  # relance
 | ----------------------------------------- | ---------------------------------------------------------------------------------- | ------------------------------------------------------ |
 | `nutriscope.pipeline`                     | `python -m nutriscope.pipeline all`                                                | pipeline complet (voir plus haut)                      |
 | `nutriscope.create_database`              | `python -m nutriscope.create_database`                                             | crée (ou réinitialise) le schéma PostgreSQL, sans données |
+| `alembic` (racine du dépôt)               | `alembic upgrade head` / `alembic revision --autogenerate -m "..."`               | applique les migrations du schéma / en crée une après une modification de `nutriscope/db/models.py` ; `--sql` écrit le SQL sans l'exécuter (voir ADR 0008) |
 | `nutriscope.load_lot`                     | `python -m nutriscope.load_lot`                                                    | ajoute le lot de l'atelier scanner (`data/catalogue_off_lot.csv`) à la base |
 | `nutriscope.storage.convert_parquet`      | `python -m nutriscope.storage.convert_parquet`                                     | catalogue nettoyé -> Parquet partitionné par rayon     |
 | `nutriscope.storage.export_features`      | `python -m nutriscope.storage.export_features`                                     | export d'entraînement figé (`--force` pour réécrire)   |
@@ -276,6 +277,7 @@ src/nutriscope/          package Python (pip install -e .)
   pipeline.py            orchestration bout-en-bout (TP 13)
   reader.py, cleaning.py, schema.py, report.py   lecture et nettoyage (TP 9)
   create_database.py     base PostgreSQL (TP 4)
+  db/                    schéma PostgreSQL (models.py, source unique) et migrations Alembic
   eda.py, figures.py     analyse exploratoire (TP 10)
   storage/               Parquet partitionné et export figé (TP 12, TP 13)
   classification.py      préparation, plis et métriques de la phase 4 (TP 14, TP 15)

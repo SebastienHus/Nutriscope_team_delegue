@@ -127,7 +127,7 @@ class TooManyMatches(Exception):
 def normalize_text(text: str) -> str:
     """
     Minuscules, accents retirés : même correspondance que la fonction SQL ``normalize_text``
-    de ``schema_nutriscope.sql`` (sur laquelle portent les index de recherche).
+    construite à partir des mêmes tables (``nutriscope/db/sql_objects.py``), sur laquelle portent les index de recherche.
     """
     return text.lower().translate(_TRANSLATION)
 

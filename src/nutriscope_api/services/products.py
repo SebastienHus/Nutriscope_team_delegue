@@ -1,7 +1,7 @@
 """Service du catalogue : la fiche produit et son Nutri-Score, lus dans PostgreSQL.
 
 Toute la logique « produit » est ici : les routes reçoivent un code, appellent une fonction de
-ce module et renvoient un DTO. Les requêtes passent par l'ORM SQLAlchemy (``db/models.py``) :
+ce module et renvoient un DTO. Les requêtes passent par l'ORM SQLAlchemy (``nutriscope.db.models``) :
 ``select(Product)`` et des conditions Python, jamais de SQL écrit à la main ni de concaténation
 de chaînes. Les valeurs sont toujours envoyées en paramètres liés.
 
@@ -27,7 +27,7 @@ from sqlalchemy.orm import Session
 
 from nutriscope.catalog import EXTRA_NUTRIENTS, build_fiche, code_variants, to_number
 from nutriscope_api.core.errors import NotFoundError
-from nutriscope_api.db.models import Product, Score
+from nutriscope.db.models import Product, Score
 
 # Composantes du Nutri-Score : ce qui ajoute des points (à limiter) et ce qui en retire (à favoriser)
 NEGATIVE_COMPONENTS = ("kcal", "satures", "sucres", "sel")

@@ -18,7 +18,7 @@ from sqlalchemy.pool import StaticPool
 
 from nutriscope.assistant.agent import AssistantAnswer, ToolTrace
 from nutriscope.substitution import OUTPUT_COLUMNS, NotSubstitutableError, ProductNotFoundError
-from nutriscope_api.db.models import Base, Brand, Label, Nutrition, Product, Score
+from nutriscope.db.models import Base, Brand, Label, Nutrition, Product, Score
 
 NUTELLA = "3017620422003"
 UPC_PRODUCT = "012345678905"          # UPC-A à 12 chiffres, stocké en base sous sa forme EAN-13
@@ -50,7 +50,7 @@ def _names(value: str | None) -> list[str]:
 
 
 def make_engine(rows: dict[str, dict[str, Any]]) -> Engine:
-    """Une base SQLite en mémoire, aux tables de ``db/models.py``, remplie avec ``rows``.
+    """Une base SQLite en mémoire, aux tables de ``nutriscope.db.models``, remplie avec ``rows``.
 
     Les requêtes du service y passent vraiment (SQL généré par l'ORM), sans PostgreSQL. ``StaticPool`` :
     une seule connexion partagée, sinon chaque connexion verrait sa propre base vide ; et
