@@ -72,8 +72,8 @@ def list_products(session: Session, *, limit: int, offset: int, nutriscore: str 
 
 
 def get_product(session: Session, code: str) -> dict[str, Any]:
-    """La fiche produit (champs de ``ProductDTO``)."""
-    return build_fiche(find_row(session, code))
+    """La fiche produit (champs de ``ProductDTO``), liste d'ingrédients comprise."""
+    return build_fiche(find_row(session, code), ingredients=True)
 
 
 def get_score(session: Session, code: str) -> dict[str, Any]:

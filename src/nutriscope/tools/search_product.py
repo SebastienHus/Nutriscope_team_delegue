@@ -8,8 +8,10 @@ Arguments (objet JSON écrit par le modèle) :
 | `nom`    | texte, facultatif       | nom ou partie du nom ; casse et accents ignorés         |
 | `code`   | texte, facultatif       | code-barres exact ; prime sur `nom`                     |
 | `limite` | entier 1 à 5, facultatif | nombre maximal de fiches renvoyées (3 par défaut)      |
+| `details`| booléen, facultatif     | ajoute la liste d'ingrédients à chaque fiche (`ingredients`) |
 
-Au moins `nom` ou `code` ; aucun autre argument. Résultat :
+Au moins `nom` ou `code` ; aucun autre argument. Les ingrédients ne viennent que sur demande : le
+texte est long (``MAX_INGREDIENTS_CHARS`` au plus) et le contexte du modèle local est de 4 096 tokens. Résultat :
 
     {"statut": "ok" | "ambigu" | "introuvable", "total": <nombre trouvé>, "produits": [<fiche>, ...]}
 
@@ -18,9 +20,9 @@ Arguments invalides -> {"erreur": "<explication>"}, jamais d'exception. Une rech
 le nom : classer autant de produits dépasserait le délai de la base, et le contrat reste inchangé.
 Le nom cherche aussi dans la marque (« prince lu » trouve les Prince de LU).
 
-Derrière l'outil, le catalogue est l'index du RAG (``nutriscope.rag.retriever.RagIndex``, ADR 0005),
-qui a remplacé la base PostgreSQL : le contrat ne change pas, seule la façon de chercher change
-(proximité sémantique, puis mots du nom ou de la marque).
+Derrière l'outil, le catalogue hybride (``nutriscope.hybrid.HybridCatalog``, ADR 0009) : le RAG
+traduit le nom en codes-barres (proximité sémantique, puis mots du nom, de la dénomination ou de la
+marque), PostgreSQL rend les valeurs. Un code-barres est lu directement dans la base.
 """
 
 from __future__ import annotations
@@ -31,10 +33,11 @@ from typing import Any
 from ..catalog import Catalog, TooManyMatches, build_fiche, search_words
 from .base import Tool, ToolContext, ToolError
 
-ALLOWED_ARGUMENTS = ("nom", "code", "limite")
+ALLOWED_ARGUMENTS = ("nom", "code", "limite", "details")
 DEFAULT_LIMIT = 3
 MAX_LIMIT = 5
 MAX_NAME_LENGTH = 120
+MAX_INGREDIENTS_CHARS = 600     # au-delà, la liste est coupée (« … »)
 BARCODE = re.compile(r"^\d{8,13}$")
 
 
@@ -44,7 +47,8 @@ class SearchProductTool(Tool):
         "Cherche des produits alimentaires dans le catalogue NutriScope (données Open Food Facts) et rend "
         "leur fiche : Nutri-Score et valeurs nutritionnelles pour 100 g. Donner `code` (code-barres exact, "
         "prioritaire) ou `nom` (nom ou partie du nom, marque possible). Statut `ambigu` : plusieurs produits, "
-        "faire préciser l'utilisateur. Une valeur null est inconnue (jamais 0)."
+        "faire préciser l'utilisateur. Une valeur null est inconnue (jamais 0). `details` : ajoute les "
+        "ingrédients, seulement si la question porte sur la composition."
     )
     parameters = {
         "type": "object",
@@ -53,6 +57,7 @@ class SearchProductTool(Tool):
             "code": {"type": "string", "description": "Code-barres exact (8 à 13 chiffres), ex. « 3017620422003 »"},
             "limite": {"type": "integer", "minimum": 1, "maximum": MAX_LIMIT,
                        "description": "Nombre maximal de fiches renvoyées (3 par défaut)"},
+            "details": {"type": "boolean", "description": "true : ajoute la liste d'ingrédients"},
         },
         "additionalProperties": False,
     }
@@ -94,7 +99,13 @@ class SearchProductTool(Tool):
             raise ToolError(f"`limite` must be an integer from 1 to {MAX_LIMIT}")
         if not 1 <= limit <= MAX_LIMIT:
             raise ToolError(f"`limite` = {limit} is out of bounds (1 to {MAX_LIMIT})")
-        return {"nom": name, "code": code, "limite": limit}
+
+        details = arguments.get("details", False)
+        if details is None:
+            details = False
+        if not isinstance(details, bool):
+            raise ToolError("`details` must be true or false")
+        return {"nom": name, "code": code, "limite": limit, "details": details}
 
     def execute(self, arguments: dict[str, Any]) -> dict[str, Any]:
         limit = arguments["limite"]
@@ -107,7 +118,11 @@ class SearchProductTool(Tool):
                                                           query=arguments["nom"])
             except TooManyMatches as exc:
                 return {"erreur": f"`nom` is too vague ({exc}): add words, e.g. the brand or the product type"}
-        products = [build_fiche(row) for row in rows[:limit]]
+        products = [build_fiche(row, ingredients=arguments["details"]) for row in rows[:limit]]
+        for fiche in products:
+            text = fiche.get("ingredients")
+            if text and len(text) > MAX_INGREDIENTS_CHARS:
+                fiche["ingredients"] = text[:MAX_INGREDIENTS_CHARS].rstrip() + " …"
         status = "introuvable" if total == 0 else "ok" if total == 1 else "ambigu"
         return {"statut": status, "total": total, "produits": products}
 

@@ -41,6 +41,8 @@ class ProductDTO(BaseModel):
 
     code: str = Field(examples=[EXAMPLE_CODE])
     nom: str | None = Field(examples=["Nutella"])
+    denomination: str | None = Field(default=None, description="Dénomination légale (Open Food Facts)",
+                                     examples=["Pâte à tartiner aux noisettes et au cacao"])
     marque: str | None = Field(examples=["ferrero"])
     nutriscore: Grade | None = Field(description="Lettre du Nutri-Score (``null`` : non calculé)", examples=["E"])
     score_nutriscore: int | None = Field(description="Points du Nutri-Score (plus c'est bas, mieux c'est)",
@@ -49,7 +51,9 @@ class ProductDTO(BaseModel):
     rayon: str | None = Field(description="Groupe PNNS 1", examples=["Sugary snacks"])
     categorie: str | None = Field(description="Groupe PNNS 2", examples=["Sweets"])
     quantite: str | None = Field(examples=["400 g"])
-    labels: list[str] = Field(default_factory=list, examples=[["en:no-gluten"]])
+    labels: list[str] = Field(default_factory=list, examples=[["sans gluten"]])
+    ingredients: str | None = Field(default=None, description="Liste d'ingrédients (texte d'Open Food Facts)",
+                                    examples=["Sucre, huile de palme, noisettes 13 %, cacao maigre 7,4 %…"])
     nutriments: NutrientsDTO
     nutriments_complementaires: ExtraNutrientsDTO
     donnees_incompletes: bool = Field(description="Vrai si le Nutri-Score ou un nutriment de la fiche manque")

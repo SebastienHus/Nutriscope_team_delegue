@@ -263,7 +263,7 @@ def test_ambiguous_search_gets_a_question_not_a_choice():
     answer = assistant.ask("Quel est le Nutri-Score du biscuit fourré ?")
     assert answer.outcome == "clarification"
     assert answer.text.startswith("Plusieurs produits correspondent à « biscuit fourré » :")
-    assert "Biscuit fourré chocolat de marque-b (code 3000000000024)" in answer.text
+    assert "Biscuit fourré chocolat de marque b (code 3000000000024)" in answer.text   # tag rendu lisible
     assert "Biscuit fourré vanille" in answer.text and answer.text.endswith("son code-barres.")
 
 
@@ -300,7 +300,7 @@ class FakeListCatalog:
     def search_by_name(self, words, limit, query=None):
         return self.catalog.search_by_name(words, limit, query=query)
 
-    def list_products(self, words, query, grades, sort, descending, limit):
+    def list_products(self, words, query, grades, sort, descending, limit, maxima=None, minima=None):
         return self.catalog.search_by_name(["biscuit", "fourre"], limit) if self.found else (0, [])
 
 

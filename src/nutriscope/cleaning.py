@@ -174,6 +174,8 @@ def normalize_texts(df: pd.DataFrame) -> tuple[pd.DataFrame, Report]:
     Normalisation des textes.
 
     - `product_name` : espaces de bord retirés, nom vide → NA ;
+    - `generic_name` (dénomination, souvent absente de l'export) : espaces de bord retirés,
+      espaces multiples réduits à un seul, dénomination vide → NA ;
     - grades Nutri-Score et environnemental : minuscules sans espaces, puis toute valeur
       hors `schema.NUTRISCORE_GRADES` / `schema.ENVIRONMENTAL_SCORE_GRADES` → NA
       (dont `unknown`). Les valeurs fautives sont pointées par `schema.GRADES_SCHEMA` ;
@@ -190,6 +192,12 @@ def normalize_texts(df: pd.DataFrame) -> tuple[pd.DataFrame, Report]:
         out["product_name"] = out["product_name"].str.strip().mask(blank)
         details["product_name_blank"] = blank.sum()
 
+    if "generic_name" in out.columns:
+        generic = _to_text(out["generic_name"])
+        blank = _is_blank(generic) & generic.notna()
+        out["generic_name"] = generic.str.strip().str.replace(r"\s+", " ", regex=True).mask(blank)
+        details["generic_name_blank"] = blank.sum()
+
     grades = [column for column in GRADE_COLUMNS if column in out.columns]
     for column in grades:
         out[column] = out[column].str.strip().str.lower()
@@ -200,7 +208,7 @@ def normalize_texts(df: pd.DataFrame) -> tuple[pd.DataFrame, Report]:
         out.loc[index, column] = np.nan
         details[f"{column}_invalidated"] = len(index)
 
-    texts = ["product_name", *grades]
+    texts = ["product_name", *grades] + (["generic_name"] if "generic_name" in out.columns else [])
     if "quantity" in out.columns:
         quantity = _to_text(out["quantity"])
         blank = _is_blank(quantity) & quantity.notna()
@@ -514,6 +522,7 @@ def handle_empty_categories(df: pd.DataFrame) -> tuple[pd.DataFrame, Report]:
 DEFAULT_STRATEGY = {
     "code": KEEP,
     "product_name": KEEP,
+    "generic_name": KEEP,
     "brands": KEEP,
     "brands_tags": KEEP,
     "main_category": KEEP,

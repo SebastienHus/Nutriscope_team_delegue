@@ -9,7 +9,7 @@ cosinus (1 - distance de Chroma), entre -1 et 1.
 
     from nutriscope.rag.search import search
     hits = search("pâte à tartiner moins sucrée", collection="sheets", k=5)
-    hits = search("Nutri-Score", collection="sheets", where={"incomplete_data": False})
+    hits = search("fromage frais", collection="sheets", where={"section": "Cheese"})
 
     python -m nutriscope.rag.search "comment est calculé le Nutri-Score ?" --collection documents
     python -m nutriscope.rag.search "peu salé" --collection sheets --section Cheese

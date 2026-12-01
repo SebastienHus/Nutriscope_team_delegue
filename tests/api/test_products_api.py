@@ -64,7 +64,9 @@ def test_product_sheet(client):
     assert body["score_nutriscore"] == 26
     assert body["nutriments"]["sucres"] == 56.3
     assert body["nutriments"]["fibres"] is None      # inconnu : null, jamais 0
-    assert body["labels"] == ["en:no-gluten"]
+    assert body["labels"] == ["sans gluten"]          # tag Open Food Facts rendu lisible
+    assert body["denomination"] == "Pâte à tartiner aux noisettes et au cacao"
+    assert body["ingredients"].startswith("Sucre, huile de palme")
     assert body["donnees_incompletes"] is True
 
 

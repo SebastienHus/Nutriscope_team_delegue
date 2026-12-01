@@ -4,9 +4,14 @@ import json
 
 import pytest
 
+from nutriscope.catalog import build_fiche
 from nutriscope.corpus import embeddings
 from nutriscope.rag import chunking, index, retriever, search, store
+from nutriscope.db.catalog import SqlCatalog
+from nutriscope.hybrid import HybridCatalog
 from nutriscope.tools import ToolContext, ToolRegistry
+
+from api.api_fakes import make_engine
 
 
 # ---------- Faux Chroma : juste ce que le pipeline utilise ----------
@@ -259,11 +264,18 @@ def test_build_index_leaves_a_collection_without_corpus_untouched(corpus, tmp_pa
     assert client.collections["documents"].count() == 1
 
 
-# ---------- RagIndex : le catalogue derrière chercher_produit ----------
+# ---------- Catalogue hybride : le RAG trouve les codes, la base rend les valeurs (ADR 0009) ----------
 
 def sheet_meta(code, name, brands, **values):
+    """Métadonnées d'une fiche : du texte seulement, comme nutriscope.corpus.sheets."""
     return {"family": "sheet", "code": code, "name": name, "brand": brands.split(",")[0], "brands": brands,
-            "nutriscore": "e", "nutriscore_score": 24, "section": "Sweets", **values}
+            "section": "Sweets", **values}
+
+
+def db_row(code, name, brands, **values):
+    """Ligne de la base de test (tables de nutriscope.db.models)."""
+    return {"code": code, "name": name, "brands": brands, "pnns_group_1": "Sugary snacks",
+            "nutriscore": 24, "nutriscore_grade": "e", **values}
 
 
 @pytest.fixture
@@ -277,8 +289,7 @@ def rag(monkeypatch):
             ("3000000000333", "Prince goût chocolat", "LU, Prince", [0.5, 0.86, 0]),
             ("0012345678905", "Biscuit nature", "Sablé", [0, 1, 0])]
     for code, name, brands, vector in rows:
-        sheets_col.upsert([f"fiche:{code}"], [vector], [name],
-                          [sheet_meta(code, name, brands, sugars_100g=56.3, fiber_100g=None)])
+        sheets_col.upsert([f"fiche:{code}"], [vector], [name], [sheet_meta(code, name, brands)])
     docs = store.open_collection(client, "documents", "fake-model")
     docs.upsert(["doc:viepub-ns:0000"], [[0, 0, 1]], ["Le Nutri-Score classe les aliments de A à E."],
                 [{"family": "document", "source_id": "viepub-ns", "title": "Le Nutri-Score en cinq questions",
@@ -286,36 +297,69 @@ def rag(monkeypatch):
     vectors = {"nutella": [0, 0, 0.1], "pate a tartiner": [0.9, 0.1, 0], "prince lu": [0.3, 0.3, 0],
                "chocolat tartinable": [0.95, 0.05, 0], "Comment est calculé le Nutri-Score ?": [0, 0, 1],
                "Quel temps fera-t-il ?": [0.1, 0.1, 0.1]}
-    return retriever.RagIndex(client=client, embedder=lambda text: vectors[text])
+    index = retriever.RagIndex(client=client, embedder=lambda text: vectors[text])
+    # La base n'a pas le « 222 » : un code de l'index absent de la base est ignoré
+    engine = make_engine({row["code"]: row for row in [
+        db_row("111", "Pâte à tartiner chocolat", "xx:choco,marque"),
+        db_row("3000000000333", "Prince goût chocolat", "lu,prince", sugars_100g=56.3, fiber_100g=None,
+               generic_name="Biscuits fourrés goût chocolat", ingredients_text="Farine de blé, sucre, " * 60,
+               labels="en:organic,en:nutriscore-grade-e"),
+        db_row("0012345678905", "Biscuit nature", "sable")]})
+    return HybridCatalog(index, SqlCatalog(engine))
 
 
-def test_rag_index_find_by_code_and_upc_variant(rag):
+def test_rag_sheet_metadata_carry_no_numbers(rag):
+    metadata = rag.index.all_sheets()
+    assert metadata and all(not isinstance(value, (int, float)) or isinstance(value, bool)
+                            for meta in metadata for value in meta.values())
+
+
+def test_find_by_code_reads_the_database_with_upc_variant(rag):
     assert rag.find_by_code("012345678905")[0]["code"] == "0012345678905"   # UPC-A à 12 chiffres
     assert rag.find_by_code("30000000009") == []
+    assert rag.find_by_code("222") == [], "dans l'index mais pas dans la base"
 
 
-def test_rag_index_lexical_then_semantic_then_nothing(rag):
-    total, rows = rag.search_by_name(["pate", "a", "tartiner"], 5, query="pate a tartiner")
-    assert total == 2 and {row["code"] for row in rows} == {"111", "222"}
-    total, rows = rag.search_by_name(["prince", "lu"], 5, query="prince lu")      # score faible, mots présents
-    assert (total, rows[0]["code"]) == (1, "3000000000333")
-    total, rows = rag.search_by_name(["chocolat", "tartinable"], 5, query="chocolat tartinable")  # repli
-    assert (total, rows[0]["code"]) == (1, "111"), "seule la meilleure, à moins de NAME_MARGIN"
+def test_search_codes_lexical_then_semantic_then_nothing(rag):
+    assert set(rag.index.search_codes(["pate", "a", "tartiner"], "pate a tartiner")) == {"111", "222"}
+    assert rag.index.search_codes(["prince", "lu"], "prince lu") == ["3000000000333"]   # score faible, mots présents
+    assert rag.index.search_codes(["chocolat", "tartinable"], "chocolat tartinable") == ["111"], \
+        "repli sémantique : seule la meilleure, à moins de NAME_MARGIN"
+    assert rag.index.search_codes(["nutella"], "nutella") == []
+
+
+def test_search_by_name_keeps_rag_order_and_drops_codes_missing_from_the_database(rag):
+    assert rag.search_by_name(["pate", "a", "tartiner"], 5, query="pate a tartiner") == (
+        1, rag.sql.rows_by_codes(["111"]))
     assert rag.search_by_name(["nutella"], 5, query="nutella") == (0, [])
 
 
-def test_chercher_produit_keeps_its_contract_on_the_rag_index(rag):
+def test_chercher_produit_values_come_from_the_database(rag):
     registry = ToolRegistry.discover(ToolContext(catalog=rag, documents=rag))
     assert {"chercher_produit", "chercher_document"} <= set(registry.names)
     result = registry.run("chercher_produit", {"code": "3000000000333"})
     assert result["statut"] == "ok" and result["total"] == 1
     fiche = result["produits"][0]
-    assert fiche["nom"] == "Prince goût chocolat" and fiche["marque"] == "LU, Prince"
+    assert fiche["nom"] == "Prince goût chocolat" and fiche["marque"] == "lu, prince"
+    assert fiche["denomination"] == "Biscuits fourrés goût chocolat" and fiche["labels"] == ["bio"]
     assert fiche["nutriscore"] == "E" and fiche["score_nutriscore"] == 24
     assert fiche["nutriments"]["sucres"] == 56.3 and fiche["nutriments"]["fibres"] is None
     assert fiche["donnees_incompletes"] is True
+    assert "ingredients" not in fiche, "seulement sur demande"
     assert registry.run("chercher_produit", {"nom": "nutella"}) == {"statut": "introuvable", "total": 0,
                                                                     "produits": []}
+    assert rag.find_by_code("111")[0]["brands"] == ["marque", "xx:choco"]
+    assert build_fiche(rag.find_by_code("111")[0])["marque"] == "marque, choco"   # tags rendus lisibles
+
+
+def test_chercher_produit_details_adds_truncated_ingredients(rag):
+    registry = ToolRegistry.discover(ToolContext(catalog=rag))
+    fiche = registry.run("chercher_produit", {"code": "3000000000333", "details": True})["produits"][0]
+    assert fiche["ingredients"].startswith("Farine de blé, sucre")
+    assert fiche["ingredients"].endswith(" …") and len(fiche["ingredients"]) <= 602
+    assert registry.run("chercher_produit", {"code": "0012345678905", "details": True})["produits"][0][
+        "ingredients"] is None
+    assert "erreur" in registry.run("chercher_produit", {"code": "0012345678905", "details": "oui"})
 
 
 def test_chercher_document(rag):
@@ -335,9 +379,10 @@ def test_document_tool_is_absent_without_documents():
     assert "chercher_document" not in ToolRegistry.discover(ToolContext(catalog=None)).names
 
 
-def test_default_catalog_is_the_rag_index():
+def test_default_catalog_is_the_hybrid_catalog():
     from nutriscope import catalog
-    assert isinstance(catalog.default_catalog(), retriever.RagIndex)   # paresseux : aucun appel réseau
+    default = catalog.default_catalog()           # paresseux : aucun appel réseau, aucune connexion
+    assert isinstance(default, HybridCatalog) and isinstance(default.index, retriever.RagIndex)
 
 
 # ---------- lister_produits : plusieurs produits d'un type, classés ----------
@@ -353,21 +398,24 @@ def test_word_pattern_whole_word_singular_or_plural(word, text, expected):
 
 @pytest.fixture
 def shelf(monkeypatch):
-    """5 fiches : 3 biscuits (dont 1 par sa seule catégorie), 1 yaourt, 1 soda ; vecteur = (biscuit, yaourt, soda)."""
+    """5 fiches : 3 biscuits (dont 1 par sa seule catégorie, 1 bio), 1 yaourt, 1 soda ; vecteur = (biscuit, yaourt, soda)."""
     monkeypatch.setenv("OLLAMA_EMBED_MODEL", "fake-model")
     client = FakeClient()
     col = store.open_collection(client, "sheets", "fake-model")
-    rows = [("1", "Biscuit nature", "Biscuits and cakes", "b", 2, 20.0, [1, 0, 0]),
-            ("2", "Sablé au beurre", "Biscuits and cakes", "a", -1, 12.0, [0.9, 0, 0]),
-            ("3", "Biscuits fourrés", "Biscuits and cakes", "d", 14, None, [0.95, 0, 0]),
-            ("4", "Yaourt nature", "Milk and yogurt", "a", 0, 4.0, [0, 1, 0]),
-            ("5", "Cola", "Sweetened beverages", "e", 13, 10.6, [0, 0, 1])]
-    for code, name, group, grade, score, sugars, vector in rows:
+    rows = [("1", "Biscuit nature", "Biscuits and cakes", "b", 2, 20.0, 3.0, None, [1, 0, 0]),
+            ("2", "Sablé au beurre", "Biscuits and cakes", "a", -1, 12.0, 7.0, "bio", [0.9, 0, 0]),
+            ("3", "Biscuits fourrés", "Biscuits and cakes", "d", 14, None, None, None, [0.95, 0, 0]),
+            ("4", "Yaourt nature", "Milk and yogurt", "a", 0, 4.0, 0.0, None, [0, 1, 0]),
+            ("5", "Cola", "Sweetened beverages", "e", 13, 10.6, 0.0, None, [0, 0, 1])]
+    db = {}
+    for code, name, group, grade, score, sugars, fiber, labels, vector in rows:
         col.upsert([f"fiche:{code}"], [vector], [name],
-                   [sheet_meta(code, name, "Marque", pnns_group_2=group, nutriscore=grade, nutriscore_score=score,
-                               sugars_100g=sugars)])
+                   [sheet_meta(code, name, "Marque", pnns_group_2=group, **({"labels": labels} if labels else {}))])
+        db[code] = db_row(code, name, "marque", pnns_group_2=group, nutriscore_grade=grade, nutriscore=score,
+                          sugars_100g=sugars, fiber_100g=fiber)
     vectors = {"biscuits": [1, 0, 0], "boisson gazeuse": [0, 0, 1], "ordinateur": [0.3, 0.3, 0.3]}
-    return retriever.RagIndex(client=client, embedder=lambda text: vectors[text])
+    index = retriever.RagIndex(client=client, embedder=lambda text: vectors[text])
+    return HybridCatalog(index, SqlCatalog(make_engine(db)))
 
 
 def test_list_products_by_words_and_category_label(shelf):
@@ -378,6 +426,17 @@ def test_list_products_by_words_and_category_label(shelf):
     total, rows = shelf.list_products(["biscuits"], "biscuits", None, "sugars_100g", True, 5)
     assert [row["code"] for row in rows] == ["1", "2", "3"], "valeur non renseignée en dernier"
     assert shelf.list_products(["gateaux"], "gateaux", None, "nutriscore_score", False, 5)[0] == 3
+    assert [row["code"] for row in shelf.list_products(["biscuits", "bio"], "biscuits bio", None,
+                                                       "nutriscore_score", False, 5)[1]] == ["2"], "label"
+
+
+def test_list_products_thresholds_are_applied_by_the_database(shelf):
+    total, rows = shelf.list_products(["biscuits"], "biscuits", None, "nutriscore_score", False, 5,
+                                      maxima={"sugars_100g": 15})
+    assert (total, [row["code"] for row in rows]) == (1, ["2"]), "sucres inconnus : seuil non démontré"
+    total, rows = shelf.list_products(["biscuits"], "biscuits", None, "nutriscore_score", False, 5,
+                                      minima={"fiber_100g": 3})
+    assert [row["code"] for row in rows] == ["2", "1"]
 
 
 def test_list_products_semantic_fallback_then_nothing(shelf):
@@ -395,14 +454,25 @@ def test_lister_produits_contract(shelf):
     registry = ToolRegistry.discover(ToolContext(catalog=shelf))
     result = registry.run("lister_produits", {"mots": ["biscuits"], "nutriscore_max": "b", "tri": "sucres"})
     assert (result["statut"], result["total"], result["tri"], result["ordre"]) == ("ok", 2, "sucres", "le moins d'abord")
+    assert "seuils" not in result
     first = result["produits"][0]
-    assert list(first) == ["rang", "code", "nom", "marque", "nutriscore", "categorie", "nutriments"]
+    assert list(first) == ["rang", "code", "nom", "denomination", "marque", "nutriscore", "categorie", "nutriments"]
     assert (first["rang"], first["nom"], first["nutriscore"], first["nutriments"]["sucres"]) == (1, "Sablé au beurre", "A", 12.0)
     assert registry.run("lister_produits", {"mots": ["ordinateur"]})["statut"] == "introuvable"
     for bad in ({"mots": ["biscuits"], "limite": 6}, {"mots": ["biscuits"], "nutriscore_max": "F"},
                 {"mots": ["biscuits"], "tri": "prix"}, {"mots": ["  "]}, {"mots": []}, {"mots": "biscuits"},
-                {"mots": ["a", "b", "c", "d", "e", "f"]}, {"recherche": "biscuits"}, {"nom": "biscuits"}):
+                {"mots": ["a", "b", "c", "d", "e", "f"]}, {"recherche": "biscuits"}, {"nom": "biscuits"},
+                {"mots": ["biscuits"], "max": {"prix": 2}}, {"mots": ["biscuits"], "max": {"sucres": -1}},
+                {"mots": ["biscuits"], "min": {"fibres": "beaucoup"}}, {"mots": ["biscuits"], "max": 5},
+                {"mots": ["biscuits"], "max": {"sucres": True}}):
         assert "erreur" in registry.run("lister_produits", bad), bad
+
+
+def test_lister_produits_thresholds(shelf):
+    registry = ToolRegistry.discover(ToolContext(catalog=shelf))
+    result = registry.run("lister_produits", {"mots": ["biscuits"], "max": {"sucres": 15}, "min": {"fibres": 5}})
+    assert result["seuils"] == {"max": {"sucres": 15.0}, "min": {"fibres": 5.0}}
+    assert [product["code"] for product in result["produits"]] == ["2"]
 
 
 def test_list_tool_needs_a_catalog_that_can_list():

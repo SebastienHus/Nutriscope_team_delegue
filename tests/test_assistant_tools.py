@@ -29,7 +29,7 @@ def search(registry, arguments):
 def test_discovery_finds_the_search_plugin(registry):
     assert "chercher_produit" in registry.names
     schema = registry.schemas()[0]["function"]
-    assert set(schema["parameters"]["properties"]) == {"nom", "code", "limite"}
+    assert set(schema["parameters"]["properties"]) == {"nom", "code", "limite", "details"}
 
 
 def test_a_plugin_without_its_dependency_is_not_loaded():

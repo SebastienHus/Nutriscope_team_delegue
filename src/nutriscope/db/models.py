@@ -230,6 +230,8 @@ class Product(Base):
 
     code: Mapped[str] = mapped_column(String(CODE_LENGTH), primary_key=True)
     name: Mapped[str | None] = mapped_column(Text)
+    # Dénomination légale (« Pâte à tartiner aux noisettes et au cacao ») ; absente de l'échantillon
+    generic_name: Mapped[str | None] = mapped_column(Text)
     quantity: Mapped[str | None] = mapped_column(String(QUANTITY_MAX_LENGTH))
     ingredients_text: Mapped[str | None] = mapped_column(Text)
     main_category: Mapped[str | None] = mapped_column(Text)
@@ -259,7 +261,8 @@ class Product(Base):
         c'est ici, et pas dans ``build_fiche``, que l'objet est ramené à cette forme.
         """
         row: dict[str, Any] = {
-            "code": self.code, "name": self.name, "quantity": self.quantity,
+            "code": self.code, "name": self.name, "generic_name": self.generic_name,
+            "quantity": self.quantity, "ingredients_text": self.ingredients_text,
             "pnns_group_1": self.pnns_group_1, "pnns_group_2": self.pnns_group_2,
             "brands": [brand.name for brand in self.brands],
             "labels": [label.name for label in self.labels],

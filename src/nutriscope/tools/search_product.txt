@@ -6,3 +6,4 @@
 - "erreur" : corrige les arguments et rappelle l'outil une seule fois.
 - `nom` est un nom de produit ou une marque, jamais un mot de la question (« pourquoi », « mieux ») ni un sujet (« Nutri-Score », « PNNS », « sucre ») : pour une question générale, utilise chercher_document.
 - Il vise un produit précis. Plusieurs produits d'un type ou un classement : lister_produits.
+- Composition, ingrédients, allergènes : rappelle-le avec `details` à true ; sinon ne le mets pas.

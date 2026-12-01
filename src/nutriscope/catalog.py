@@ -1,16 +1,20 @@
 """
 Accès en lecture seule au catalogue de produits, et fiche produit commune à tous les outils.
 
-Deux implémentations de la même interface :
+Répartition des rôles (ADR 0009) : **les chiffres viennent de PostgreSQL, le texte du RAG.**
 
-- ``nutriscope.rag.retriever.RagIndex`` : l'index vectoriel Chroma (fiches du RAG). C'est celle
-  qu'utilisent l'assistant et le scanner (ADR 0005). La recherche SQL du TP 18 a été retirée : la
-  base PostgreSQL reste chargée par le pipeline, mais les outils ne la lisent plus ;
+- ``nutriscope.hybrid.HybridCatalog`` : le catalogue de l'assistant et du scanner. L'index du RAG
+  (``nutriscope.rag.retriever.RagIndex``) traduit un nom ou un type de produit en codes-barres ; la
+  base (``nutriscope.db.catalog.SqlCatalog``) rend les lignes, filtre et classe sur les valeurs ;
 - ``InMemoryCatalog`` : une liste de lignes en mémoire, réservée aux tests unitaires et au
   développement hors ligne (jamais à la démonstration, qui se fait sur des données réelles).
 
 Toutes rendent des lignes brutes (noms de colonnes de la base) ; ``build_fiche`` en fait la
 fiche imposée par le contrat du TP 18. Une valeur inconnue vaut ``None``, jamais 0.
+
+Marques et labels arrivent de la base sous forme de tags Open Food Facts (``xx:trader-joe-s``,
+``en:no-palm-oil``) : ``readable_brands`` et ``readable_labels`` en font du texte lisible, pour la
+fiche de l'outil comme pour la fiche du RAG.
 
 Données : © Open Food Facts contributors — ODbL.
 """
@@ -45,7 +49,7 @@ EXTRA_NUTRIENTS = {
 GRADES = ("a", "b", "c", "d", "e")
 
 DETAIL_COLUMNS = (
-    "code", "name", "quantity", "pnns_group_1", "pnns_group_2", "brands", "labels",
+    "code", "name", "generic_name", "quantity", "ingredients_text", "pnns_group_1", "pnns_group_2", "brands", "labels",
     "nutriscore", "nutriscore_grade", "nova_group",
     *SHEET_NUTRIENTS.values(), *EXTRA_NUTRIENTS.values(),
 )
@@ -70,29 +74,95 @@ def _split_list(value: Any) -> list[str]:
     return [str(part) for part in value if part]
 
 
-def build_fiche(row: dict[str, Any]) -> dict[str, Any]:
-    """Ligne brute du catalogue -> fiche produit (contrat du TP 18, plus quelques clés en plus)."""
+# ----------------------------------------------------------------------------
+# Tags Open Food Facts -> texte lisible (marques et labels)
+# ----------------------------------------------------------------------------
+
+# Un tag : préfixe de langue facultatif (« en: », « xx: »), minuscules, chiffres et tirets
+_TAG = re.compile(r"^(?:[a-z]{2}:)?[a-z0-9]+(?:-[a-z0-9]+)*$")
+_TAG_PREFIX = re.compile(r"^[a-z]{2}:")
+
+# Labels les plus fréquents de l'échantillon, en français : ce sont ces mots que l'utilisateur
+# écrit (« biscuits bio »), et que la recherche par mots du RAG doit retrouver. Les autres
+# gardent leur tag, sans préfixe ni tirets (« en:carbon-footprint » -> « carbon footprint »).
+LABEL_NAMES = {
+    "organic": "bio", "eu-organic": "bio européen", "ab-agriculture-biologique": "AB agriculture biologique",
+    "green-dot": "point vert", "made-in-france": "fabriqué en France", "triman": "Triman",
+    "no-gluten": "sans gluten", "no-preservatives": "sans conservateurs", "vegetarian": "végétarien",
+    "vegan": "végan", "eu-agriculture": "agriculture UE", "non-eu-agriculture": "agriculture non UE",
+    "eu-non-eu-agriculture": "agriculture UE et non UE", "no-colorings": "sans colorants",
+    "french-meat": "viande française", "no-added-sugar": "sans sucres ajoutés",
+    "no-palm-oil": "sans huile de palme", "fair-trade": "commerce équitable", "french-pork": "porc français",
+    "made-in-italy": "fabriqué en Italie", "fsc": "FSC", "no-artificial-flavors": "sans arômes artificiels",
+    "french-milk": "lait français", "pgi": "IGP", "pdo": "AOP", "kosher": "casher", "halal": "halal",
+    "no-lactose": "sans lactose", "transformed-in-france": "transformé en France", "sustainable": "durable",
+    "french-poultry": "volaille française", "no-gmos": "sans OGM", "low-or-no-fat": "allégé en matières grasses",
+    "no-fat": "sans matières grasses", "low-sugar": "faible teneur en sucres", "low-salt": "faible teneur en sel",
+    "high-fibres": "riche en fibres", "source-of-fibre": "source de fibres", "high-proteins": "riche en protéines",
+    "wholemeal": "complet", "label-rouge": "Label Rouge", "msc": "MSC pêche durable",
+    "rainforest-alliance": "Rainforest Alliance", "free-range": "élevé en plein air",
+}
+# Labels écartés du texte : le Nutri-Score est un chiffre (il vient de la base, jamais d'un label),
+# et les codes d'organismes certificateurs (« fr-bio-01 ») n'apprennent rien à l'utilisateur.
+_HIDDEN_LABEL = re.compile(r"^(?:nutriscore(?:-grade-[a-e])?|[a-z]{2}-bio-\d+)$")
+
+
+def tag_text(value: str) -> str:
+    """Tag Open Food Facts -> texte : « xx:trader-joe-s » -> « trader joe s ». Une valeur qui
+    n'est pas un tag (« Reflets De France », « Coca-Cola ») est rendue telle quelle."""
+    value = value.strip()
+    if not _TAG.match(value):
+        return value
+    return _TAG_PREFIX.sub("", value).replace("-", " ")
+
+
+def readable_brands(value: Any) -> list[str]:
+    """Marques (tags ou texte, liste ou « a, b ») -> noms lisibles, sans doublon, dans l'ordre."""
+    return list(dict.fromkeys(text for text in map(tag_text, _split_list(value)) if text))
+
+
+def readable_labels(value: Any) -> list[str]:
+    """Labels (tags) -> libellés lisibles, en français pour les plus fréquents ; Nutri-Score et
+    codes de certificateurs écartés."""
+    labels = []
+    for tag in (part.strip() for part in _split_list(value)):
+        key = _TAG_PREFIX.sub("", tag)
+        if _TAG.match(tag) and _HIDDEN_LABEL.match(key):
+            continue
+        labels.append(LABEL_NAMES.get(key) or tag_text(tag))
+    return list(dict.fromkeys(label for label in labels if label))
+
+
+def build_fiche(row: dict[str, Any], ingredients: bool = False) -> dict[str, Any]:
+    """Ligne brute du catalogue -> fiche produit (contrat du TP 18, plus quelques clés en plus).
+
+    ``ingredients`` : ajoute la liste d'ingrédients (texte d'Open Food Facts, ``None`` si absente).
+    Elle est longue : l'assistant ne la demande que si la question en a besoin (``details``)."""
     nutrients = {key: to_number(row.get(column)) for key, column in SHEET_NUTRIENTS.items()}
     grade = row.get("nutriscore_grade")
     grade = grade.upper() if isinstance(grade, str) and grade.lower() in GRADES else None
     points = row.get("nutriscore")
     nova = row.get("nova_group")
-    return {
+    fiche = {
         "code": str(row["code"]),
         "nom": row.get("name"),
-        "marque": ", ".join(_split_list(row.get("brands"))) or None,
+        "marque": ", ".join(readable_brands(row.get("brands"))) or None,
         "nutriscore": grade,
         "nutriments": nutrients,
         "donnees_incompletes": grade is None or any(v is None for v in nutrients.values()),
         # Clés en plus, permises par le contrat
+        "denomination": row.get("generic_name") or None,
         "score_nutriscore": int(points) if to_number(points) is not None else None,
         "nutriments_complementaires": {key: to_number(row.get(column)) for key, column in EXTRA_NUTRIENTS.items()},
         "rayon": row.get("pnns_group_1"),
         "categorie": row.get("pnns_group_2"),
         "quantite": row.get("quantity"),
         "nova": int(nova) if to_number(nova) is not None else None,
-        "labels": _split_list(row.get("labels")),
+        "labels": readable_labels(row.get("labels")),
     }
+    if ingredients:
+        fiche["ingredients"] = row.get("ingredients_text") or None
+    return fiche
 
 
 # ----------------------------------------------------------------------------
@@ -204,7 +274,8 @@ class InMemoryCatalog:
     def search_by_name(self, words: list[str], limit: int,
                        query: str | None = None) -> tuple[int, list[dict[str, Any]]]:
         def haystack(row):
-            return normalize_text(f"{row.get('name') or ''} {row.get('brands') or ''}")
+            brands = " ".join(readable_brands(row.get("brands")))
+            return normalize_text(f"{row.get('name') or ''} {row.get('generic_name') or ''} {brands}")
 
         matches = [row for row in self.rows if all(word_matches(word, haystack(row)) for word in words)]
         if len(matches) > MAX_MATCHES:
@@ -214,7 +285,8 @@ class InMemoryCatalog:
 
 
 def default_catalog() -> Catalog:
-    """Le catalogue de l'assistant et du scanner : l'index du RAG (ADR 0005)."""
-    from .rag.retriever import RagIndex
+    """Le catalogue de l'assistant et du scanner : codes trouvés par le RAG, lignes lues dans
+    PostgreSQL (ADR 0009). Paresseux : ni Chroma, ni Ollama, ni la base ne sont joints ici."""
+    from .hybrid import HybridCatalog
 
-    return RagIndex.from_env()
+    return HybridCatalog.from_env()

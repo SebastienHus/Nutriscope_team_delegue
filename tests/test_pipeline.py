@@ -121,7 +121,8 @@ def test_sheets_step_writes_one_sheet_per_cleaned_product(run):
     assert results["sheets"].rows == results["clean_data"].rows
     assert len(list(sheets_dir.glob("*.txt"))) == results["sheets"].rows
     first = json.loads((sheets_dir / "metadata.jsonl").read_text(encoding="utf-8").splitlines()[0])
-    assert {"code", "name", "nutriscore", "brands", "fat_100g"} <= set(first)
+    assert {"code", "name", "generic_name", "brands", "labels", "section"} <= set(first)
+    assert not {"nutriscore", "fat_100g", "nutriscore_score"} & set(first), "aucun chiffre dans le RAG (ADR 0009)"
 
 
 def test_rag_steps_refuse_a_huge_catalogue_without_force(tmp_path):

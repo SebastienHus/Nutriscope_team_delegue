@@ -4,7 +4,8 @@ Le corpus ([corpus.md](corpus.md)) est découpé en morceaux, vectorisé par Oll
 et rangé dans Chroma (service `chroma`). Les outils de l'assistant `chercher_produit`,
 `lister_produits` et `chercher_document` y cherchent. Les choix sont dans l'[ADR 0003](../adr/0003-embeddings-et-juge-sur-ollama.md)
 (modèle d'embeddings), l'[ADR 0004](../adr/0004-index-vectoriel-chroma.md) (index) et
-l'[ADR 0005](../adr/0005-chercher-produit-sur-l-index-rag.md) (outils).
+l'[ADR 0009](../adr/0009-chiffres-en-base-texte-dans-le-rag.md) (outils : le RAG trouve les codes-barres,
+la base PostgreSQL donne les valeurs).
 
 ## Commandes
 
@@ -29,7 +30,7 @@ Depuis Python :
 
 ```python
 from nutriscope.rag.search import search, search_all
-hits = search("fromage peu salé", collection="sheets", k=5, where={"incomplete_data": False})
+hits = search("fromage frais", collection="sheets", k=5, where={"section": "Cheese"})
 for hit in hits:
     print(hit.score, hit.id, hit.citation)
 ```
@@ -38,7 +39,7 @@ for hit in hits:
 
 | Collection | Morceaux | Identifiant | Métadonnées |
 |---|---|---|---|
-| `sheets` | une fiche par produit du nettoyé du pipeline (5 316, les produits de la base) | `fiche:<code>` | `family`, `code`, `name`, `brand`, `section`, `nutriscore` (lettre), `incomplete_data`, `source` ; pour la fiche de `chercher_produit` : `brands`, `quantity`, `pnns_group_1`, `pnns_group_2`, `labels`, `nutriscore_score`, `nova_group` et les valeurs `*_100g` ; `text_hash`, `meta_hash` |
+| `sheets` | une fiche **texte** par produit du nettoyé du pipeline (5 316, les produits de la base) : aucune valeur chiffrée (ADR 0009) | `fiche:<code>` | `family`, `code`, `name`, `generic_name`, `brand`, `brands`, `labels`, `section`, `pnns_group_1`, `pnns_group_2`, `source` ; `text_hash`, `meta_hash` |
 | `documents` | morceaux des documents de référence (16 pour la seule source autorisée ; 281 avec `--include-unverified`) | `doc:<id>:<n>` | `family`, `source_id`, `chunk`, `page` (PDF), `title`, `publisher`, `url`, `updated`, `license`, `status`, `sha256`, `text_hash`, `meta_hash` |
 
 Le texte stocké est le texte d'origine : c'est lui qui est renvoyé et cité. Le texte vectorisé peut
@@ -74,12 +75,17 @@ vecteur stocké et le renvoie).
 
 | Outil | Arguments | Recherche | Résultat |
 |---|---|---|---|
-| `chercher_produit` (contrat du TP 18) | `nom` ou `code`, `limite` 1 à 5 | code : lecture directe de `fiche:<code>` ; nom : 20 fiches les plus proches, puis celles dont le nom ou une marque contient tous les mots, sinon repli sémantique (≥ 0,5 et à moins de 0,03 de la meilleure) | `ok` / `ambigu` / `introuvable`, fiches chiffrées rendues depuis les métadonnées |
-| `lister_produits` (questions de liste) | `mots` (1 à 5 mots-clés, sans article ni préposition), `nutriscore_max` A à E, `tri` (`nutriscore`, `kcal`, `sucres`, `sel`, `satures`, `lipides`, `fibres`, `proteines`), `limite` 1 à 5 (5 par défaut) | toutes les fiches dont le nom, la marque ou la catégorie (libellé français du groupe PNNS) contient chaque mot-clé en mot entier, singulier ou pluriel ; sinon repli sémantique (≥ 0,5, à moins de 0,05 de la meilleure) ; puis filtre Nutri-Score sur les produits trouvés (aucun jus d'orange noté B : `introuvable`, pas des jus de citron) ; tri sur la valeur, non renseignée en dernier | `ok` / `introuvable` (jamais `ambigu`), fiches réduites précédées de leur `rang` |
+| `chercher_produit` (contrat du TP 18) | `nom` ou `code`, `limite` 1 à 5, `details` (ingrédients) | code : lecture directe dans la base ; nom : 20 fiches les plus proches, puis celles dont le nom, la dénomination ou une marque contient tous les mots, sinon repli sémantique (≥ 0,5 et à moins de 0,03 de la meilleure) ; lignes lues dans la base dans cet ordre | `ok` / `ambigu` / `introuvable`, fiches chiffrées lues dans PostgreSQL |
+| `lister_produits` (questions de liste) | `mots` (1 à 5 mots-clés, sans article ni préposition), `nutriscore_max` A à E, `tri` (`nutriscore`, `kcal`, `sucres`, `sel`, `satures`, `lipides`, `fibres`, `proteines`), `max` / `min` (seuils pour 100 g, ex. `{"sucres": 5}`), `limite` 1 à 5 (5 par défaut) | RAG : toutes les fiches dont le nom, la dénomination, la marque, les labels (« bio ») ou la catégorie (libellé français du groupe PNNS) contiennent chaque mot-clé en mot entier, singulier ou pluriel ; sinon repli sémantique (≥ 0,5, à moins de 0,05 de la meilleure). Base : filtre Nutri-Score et seuils sur les produits trouvés (aucun jus d'orange noté B : `introuvable`, pas des jus de citron ; valeur inconnue : seuil non passé), tri sur la valeur, non renseignée en dernier | `ok` / `introuvable` (jamais `ambigu`), fiches réduites précédées de leur `rang`, `seuils` rappelés |
 | `chercher_document` | `question`, `limite` 1 à 5 | passages de la collection `documents` à au moins 0,5 | `ok` / `introuvable`, texte d'origine avec éditeur, titre, page, date |
 
-Le moteur est `nutriscope.rag.retriever.RagIndex`, le catalogue de l'assistant et du scanner (la
-recherche SQL du TP 18 a été retirée). Garde-fous ajoutés dans l'agent :
+Le catalogue de l'assistant et du scanner est `nutriscope.hybrid.HybridCatalog` (ADR 0009) :
+`nutriscope.rag.retriever.RagIndex` traduit le texte en codes-barres, `nutriscope.db.catalog.SqlCatalog`
+lit les lignes, filtre et classe dans PostgreSQL.
+
+> **À remesurer** (01/12/2026) : les fiches ne portent plus de chiffres, le texte vectorisé a changé.
+> Les seuils et le calibrage ci-dessous datent de l'ancienne fiche ; ils sont à reprendre sur l'index
+> reconstruit (`python -m nutriscope.rag.index --rebuild`). Garde-fous ajoutés dans l'agent :
 
 - produit `ambigu` qu'aucune recherche `ok` n'a tranché → question de précision construite en code
   (3 candidats au plus, avec marque et code-barres), le modèle ne choisit jamais ; une liste

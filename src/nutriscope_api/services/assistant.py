@@ -2,7 +2,8 @@
 
 L'assistant tourne **dans le processus de l'API** : pas de second service à appeler. Il appelle
 lui-même ses dépendances réseau (modèle de langage, index Chroma), configurées par ses propres
-variables d'environnement (``LLM_PROVIDER``, ``LLAMACPP_HOST``, ``CHROMA_HOST``…).
+variables d'environnement (``LLM_PROVIDER``, ``LLAMACPP_HOST``, ``CHROMA_HOST``…). Les valeurs des
+produits viennent de la base de l'API (même ``Engine``, ADR 0009) : le RAG ne rend que des codes.
 
 Il est construit **à la première question** (``AssistantProvider``), pas au démarrage : l'API
 démarre et sert les fiches même si Chroma ou le modèle sont arrêtés ; seule ``POST /assistant``

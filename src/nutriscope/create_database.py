@@ -30,6 +30,7 @@ mot de passe lu dans `secrets/db_password.txt` (ou POSTGRES_PASSWORD). Aucun mot
 
 import argparse
 import os
+import re
 import sys
 
 import pandas as pd
@@ -38,6 +39,7 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.engine import Engine
 from sqlalchemy_utils import create_database, database_exists
 
+from .catalog import normalize_text
 from .db import migrate
 from .options import CONFIG_PATH, DB_PASSWORD_ENV, DEFAULT_DB_PASSWORD_FILE, db_credentials, read_options
 
@@ -52,6 +54,7 @@ TAG_SEPARATOR = ","
 PRODUCT_COLUMNS = {
     "code": "code",
     "product_name": "name",
+    "generic_name": "generic_name",
     "quantity": "quantity",
     "ingredients_text": "ingredients_text",
     "main_category": "main_category",
@@ -158,6 +161,19 @@ def build_relationship(df: pd.DataFrame, tag_column: str, foreign_key: str
     return relation, reference
 
 
+def brand_tags(brands) -> str | None:
+    """
+    Marques en clair ("Carrefour, Reflets De France") → tags au format Open Food Facts
+    ("carrefour,reflets-de-france") : minuscules, accents retirés, tout autre caractère qu'une
+    lettre ou un chiffre remplacé par un tiret. Sert quand l'export n'a pas `brands_tags`
+    (l'échantillon) : sans cela, la table `brands` restait vide (ADR 0009).
+    """
+    if not isinstance(brands, str):
+        return None
+    tags = (re.sub(r"[^a-z0-9]+", "-", normalize_text(brand)).strip("-") for brand in brands.split(TAG_SEPARATOR))
+    return TAG_SEPARATOR.join(dict.fromkeys(tag for tag in tags if tag)) or None
+
+
 def _select(df: pd.DataFrame, columns: dict[str, str]) -> pd.DataFrame:
     """Colonnes renommées pour la table ; une colonne absente de l'export devient NULL."""
     return df.reindex(columns=list(columns)).rename(columns=columns)
@@ -167,7 +183,8 @@ def prepare_tables(df: pd.DataFrame) -> dict[str, pd.DataFrame]:
     """
     Découpe le DataFrame nettoyé en tables, dans l'ordre d'insertion imposé par les clés
     étrangères : produits, nutrition, scores, tables de référence, puis relations.
-    Les colonnes de tags absentes de l'export (ex. échantillon) sont ignorées.
+    Les colonnes de tags absentes de l'export (ex. échantillon) sont ignorées, sauf
+    `brands_tags`, reconstruite à partir de `brands` (`brand_tags`).
 
     Lève `ValueError` si un code-barres manque ou apparaît deux fois : la base ne reçoit
     que la sortie de `cleaning.clean()`.
@@ -177,6 +194,9 @@ def prepare_tables(df: pd.DataFrame) -> dict[str, pd.DataFrame]:
     if not df["code"].is_unique:
         duplicates = df.loc[df["code"].duplicated(), "code"].nunique()
         raise ValueError(f"Chargement refusé : {duplicates} codes-barres en double.")
+
+    if "brands_tags" not in df.columns and "brands" in df.columns:
+        df = df.assign(brands_tags=df["brands"].map(brand_tags))
 
     tables = {
         "products": _select(df, PRODUCT_COLUMNS),

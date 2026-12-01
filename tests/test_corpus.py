@@ -10,68 +10,60 @@ from nutriscope.corpus import scraping, sheets
 def product(**overrides) -> pd.Series:
     row = {
         "code": "0012345678905", "product_name": "Le Goût Primeur", "brands": "Savencia, St Moret",
+        "generic_name": "Fromage frais aux fines herbes",
+        "labels_tags": "en:organic,en:nutriscore,en:nutriscore-grade-d,en:fr-bio-01,en:no-palm-oil",
         "pnns_groups_1": "Milk and dairy products", "pnns_groups_2": "Cheese",
-        "nutriscore_grade": "d", "nutriscore_score": 14.0, "energy-kcal_100g": 205.0,
-        "fat_100g": 17.8, "saturated-fat_100g": 13.2, "sugars_100g": 3.0, "salt_100g": 1.2,
-        "fiber_100g": float("nan"), "proteins_100g": 8.3,
+        "nutriscore_grade": "d", "nutriscore_score": 14.0, "sugars_100g": 3.0,
+        "ingredients_text": "Lait, crème, sel, fines herbes",
     }
     row.update(overrides)
     return pd.Series(row)
 
 
-def test_sheet_contains_formatted_values():
-    text = sheets.product_to_sheet(product(), "2026-10-06")
-    assert "Produit : Le Goût Primeur — Savencia" in text
-    assert "Code-barres : 0012345678905" in text
-    assert "Nutri-Score : D (14)" in text
-    assert "matières grasses 17,8 g" in text
-    assert "sucres 3 g" in text
-    assert "export du 2026-10-06" in text
+def test_sheet_is_text_only():
+    text = sheets.product_to_sheet(product())
+    assert text.splitlines() == [
+        "Produit : Le Goût Primeur",
+        "Dénomination : Fromage frais aux fines herbes",
+        "Marques : Savencia, St Moret",
+        "Labels : bio, sans huile de palme",          # Nutri-Score et code de certificateur écartés
+        "Rayon : Cheese",
+        "Code-barres : 0012345678905",
+        "Source : Open Food Facts (licence ODbL)",
+    ]
+    # ni chiffres, ni ingrédients, ni date d'export : ADR 0009
+    assert not any(word in text for word in ("Nutri-Score", "14", "sucres", "Lait", "export"))
 
 
-def test_unknown_value_is_never_zero():
-    text = sheets.product_to_sheet(product(sugars_100g=None), "2026-10-06")
-    assert "sucres non renseigné ;" in text
-    assert "fibres non renseigné ;" in text
-    assert "Données incomplètes : oui\n" in text
-
-
-def test_missing_grade_and_section():
-    row = product(nutriscore_grade="unknown", pnns_groups_2="unknown", pnns_groups_1="unknown")
-    text = sheets.product_to_sheet(row, "2026-10-06")
-    assert "Nutri-Score : non renseigné" in text
-    assert "Rayon : non renseigné" in text
-    assert sheets.is_incomplete(row)
-
-
-def test_complete_product():
-    row = product(fiber_100g=2.0)
-    assert "Données incomplètes : non\n" in sheets.product_to_sheet(row, "2026-10-06")
-    assert sheets.product_metadata(row, "2026-10-06")["incomplete_data"] is False
+def test_missing_lines_are_omitted_and_tags_are_readable():
+    row = product(generic_name=None, brands=None, brands_tags="xx:trader-joe-s,ferrero", labels_tags=None,
+                  pnns_groups_2="unknown", pnns_groups_1="unknown")
+    assert sheets.product_to_sheet(row).splitlines() == [
+        "Produit : Le Goût Primeur", "Marques : trader joe s, ferrero", "Rayon : non renseigné",
+        "Code-barres : 0012345678905", "Source : Open Food Facts (licence ODbL)"]
 
 
 def test_write_sheets_and_metadata(tmp_path):
-    df = pd.DataFrame([product(), product(code="3017620422003", fiber_100g=2.0)])
+    df = pd.DataFrame([product(), product(code="3017620422003", generic_name=None)])
     (tmp_path / "stale.txt").write_text("old")
-    assert sheets.write_sheets(df, tmp_path, "2026-10-06") == 2
+    assert sheets.write_sheets(df, tmp_path) == 2
     assert not (tmp_path / "stale.txt").exists()
     assert (tmp_path / "3017620422003.txt").read_text(encoding="utf-8").startswith("Produit :")
     lines = (tmp_path / sheets.METADATA_FILE).read_text(encoding="utf-8").splitlines()
-    first = json.loads(lines[0])
-    assert {key: first[key] for key in ("code", "name", "brand", "section", "nutriscore", "incomplete_data",
-                                        "source")} == {
-        "code": "0012345678905", "name": "Le Goût Primeur", "brand": "Savencia", "section": "Cheese",
-        "nutriscore": "d", "incomplete_data": True, "source": "Open Food Facts (licence ODbL), export du 2026-10-06"}
-    # valeurs brutes pour la fiche de chercher_produit : nombres, toutes les marques, None si absent
-    assert first["brands"] == "Savencia, St Moret" and first["nutriscore_score"] == 14
-    assert first["fat_100g"] == 17.8 and first["fiber_100g"] is None and first["quantity"] is None
+    assert json.loads(lines[0]) == {
+        "code": "0012345678905", "name": "Le Goût Primeur", "generic_name": "Fromage frais aux fines herbes",
+        "brand": "Savencia", "brands": "Savencia, St Moret", "labels": "bio, sans huile de palme",
+        "section": "Cheese", "pnns_group_1": "Milk and dairy products", "pnns_group_2": "Cheese",
+        "source": "Open Food Facts (licence ODbL)"}
+    assert json.loads(lines[1])["generic_name"] is None
 
 
 def test_read_catalogue_accepts_pipeline_parquet(tmp_path):
     path = tmp_path / "products_clean_20261116.parquet"
-    pd.DataFrame([product(code="0012345678905", quantity="200 g")]).to_parquet(path)
+    pd.DataFrame([product(code="0012345678905")]).to_parquet(path)
     df = sheets.read_catalogue(path)
-    assert df.loc[0, "code"] == "0012345678905" and df.loc[0, "quantity"] == "200 g"
+    assert df.loc[0, "code"] == "0012345678905" and df.loc[0, "generic_name"] == "Fromage frais aux fines herbes"
+    assert "sugars_100g" not in df.columns and "ingredients_text" not in df.columns
 
 
 HTML = """<html><head><meta property="article:modified_time" content="2026-10-01T16:58:43+02:00"></head>

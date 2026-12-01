@@ -92,7 +92,11 @@ def create_app(settings: Settings | None = None, *,
     def default_assistant(substitution_engine: Any) -> Any:
         from nutriscope.assistant.agent import Assistant  # import tardif : langchain ne charge qu'à la 1re question
 
-        return Assistant.from_env(with_scanner=False, substitution_engine=substitution_engine)
+        from nutriscope.hybrid import HybridCatalog
+
+        # Même base que les routes produits : les fiches de l'assistant et de l'API ont les mêmes valeurs
+        catalog = HybridCatalog.from_env(engine=app.state.engine)
+        return Assistant.from_env(catalog=catalog, with_scanner=False, substitution_engine=substitution_engine)
 
     make_assistant = assistant_factory or default_assistant
 

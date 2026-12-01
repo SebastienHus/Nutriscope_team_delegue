@@ -13,15 +13,16 @@ La liste des sources du script (`SOURCES` dans `scraping.py`) reprend les identi
 
 | id | titre | éditeur | origine | mis à jour le | consulté le | licence et conditions | utilisé pour |
 |---|---|---|---|---|---|---|---|
-| `fiche:<code>` | une fiche texte par produit du catalogue nettoyé (5 316 produits, ceux de la base) | Open Food Facts | dernier `data/echantillon_france/clean/products_clean_<date>.parquet` du pipeline, étape `sheets` | export du 2026-10-14 (date du CSV source du pipeline, `--export-date` pour la fixer) | 2026-11-18 | ODbL : créditer Open Food Facts, repartager la base dérivée dans les mêmes conditions | questions produit, comparaison, explication de score |
+| `fiche:<code>` | une fiche texte par produit du catalogue nettoyé (5 316 produits, ceux de la base) | Open Food Facts | dernier `data/echantillon_france/clean/products_clean_<date>.parquet` du pipeline, étape `sheets` | — | 2026-12-01 | ODbL : créditer Open Food Facts, repartager la base dérivée dans les mêmes conditions | reconnaître un produit ou un type de produit dans une question (les valeurs viennent de la base, ADR 0009) |
 
-Règles de la fiche :
+Règles de la fiche (ADR 0009) :
 
-- une valeur inconnue s'écrit « non renseigné », **jamais 0**, et sans unité ;
-- « Données incomplètes » est un booléen : « oui » dès qu'un champ de la fiche est « non renseigné », sinon « non » ;
-- rayon = `pnns_groups_2` (le plus fin), sinon `pnns_groups_1` ; marque = la première de `brands` ;
-- Nutri-Score = lettre et score (« D (14) »), la lettre seule si le score manque ;
-- `metadata.jsonl` : `code`, `name`, `brand`, `section`, `nutriscore`, `incomplete_data` (booléen JSON), `source` (une ligne par fiche, pour filtrer et citer) ; plus les valeurs brutes dont `chercher_produit` rend sa fiche sans base SQL : `brands`, `quantity`, `pnns_group_1`, `pnns_group_2`, `labels`, `nutriscore_score`, `nova_group`, `*_100g` (`null` si absent).
+- **du texte seulement** : aucune valeur chiffrée (nutriments, Nutri-Score, NOVA) ni liste d'ingrédients, lues dans la base PostgreSQL par les outils ; pas de date d'export ;
+- lignes : `Produit`, `Dénomination` (`generic_name`), `Marques`, `Labels`, `Rayon`, `Code-barres`, `Source` ; une ligne sans valeur (dénomination, marques, labels) est omise, un nom ou un rayon inconnu s'écrit « non renseigné » ;
+- rayon = `pnns_groups_2` (le plus fin), sinon `pnns_groups_1` ;
+- marques = texte de `brands`, sinon tags `brands_tags` rendus lisibles (`xx:trader-joe-s` → « trader joe s ») ; labels = tags `labels_tags` rendus lisibles, en français pour les plus fréquents (`en:organic` → « bio »), sans les labels Nutri-Score ni les codes de certificateurs (`catalog.readable_brands`, `catalog.readable_labels`, mêmes fonctions que la fiche des outils) ;
+- `generic_name` est absent de l'échantillon partagé : la ligne « Dénomination » n'apparaît que sur l'export complet ;
+- `metadata.jsonl` : `code`, `name`, `generic_name`, `brand` (la première), `brands`, `labels`, `section`, `pnns_group_1`, `pnns_group_2`, `source` (une ligne par fiche, pour retrouver un produit par ses mots et citer ; `null` si absent).
 
 ## Famille 2 — documents de référence
 

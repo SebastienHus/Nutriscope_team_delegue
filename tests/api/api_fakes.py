@@ -34,6 +34,8 @@ ROWS = {
         "proteins_100g": 6.3, "salt_100g": 0.107, "fruits_vegetables_legumes_100g": None,
         "nutriscore": 26, "nutriscore_grade": "e", "nova_group": 4, "environmental_score_grade": "d",
         "brands": "ferrero", "labels": "en:no-gluten",
+        "generic_name": "Pâte à tartiner aux noisettes et au cacao",
+        "ingredients_text": "Sucre, huile de palme, noisettes 13 %, cacao maigre 7,4 %",
     },
     "0" + UPC_PRODUCT: {
         "code": "0" + UPC_PRODUCT, "name": "Peanut butter", "pnns_group_1": "Fat and sauces",
@@ -66,6 +68,7 @@ def make_engine(rows: dict[str, dict[str, Any]]) -> Engine:
     with Session(engine) as session:
         for row in rows.values():
             product = Product(code=row["code"], name=row.get("name"), quantity=row.get("quantity"),
+                              generic_name=row.get("generic_name"), ingredients_text=row.get("ingredients_text"),
                               pnns_group_1=row["pnns_group_1"], pnns_group_2=row.get("pnns_group_2"))
             if any(column in row for column in nutrition_columns):
                 product.nutrition = Nutrition(**{column: row.get(column) for column in nutrition_columns})

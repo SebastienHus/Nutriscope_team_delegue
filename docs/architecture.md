@@ -30,8 +30,8 @@ Le détail du flux, des commandes et des durées est dans
 
 ## Assistant conversationnel (TP 18) et scanner d'étiquettes
 
-L'assistant répond **à partir de l'index du RAG** (fiches produits et documents de référence, ADR 0004
-et 0005), jamais de mémoire. Le modèle demande des outils ; c'est notre code qui vérifie, exécute et relit.
+L'assistant répond **à partir du catalogue et des documents de référence**, jamais de mémoire : le RAG
+reconnaît les produits et les passages, la base PostgreSQL donne les valeurs (ADR 0004 et 0009). Le modèle demande des outils ; c'est notre code qui vérifie, exécute et relit.
 
 ```mermaid
 flowchart TD
@@ -73,10 +73,10 @@ flowchart TD
 | Boucle d'outils | appels au modèle, exécution des outils, tours bornés, réponse sans outil au dernier tour | `assistant/agent.py` | branché |
 | Conversation (TP 21) | mémoire courte de 3 échanges (état LangGraph, `InMemorySaver`) ; la réponse gardée porte une note `[Produits vus : nom (code)]` ; nœud `reformuler` facultatif qui réécrit la relance en question autonome avant l'agent (ADR 0006) ; scénarios rejouables | `assistant/conversation.py`, `assistant/rewrite.py`, `assistant/scenarios.py` | branché |
 | Registre d'outils (plugins) | découvre les modules de `tools/` ; refuse un outil inconnu ; ne lève jamais d'exception | `tools/__init__.py`, `tools/base.py` | branché |
-| `chercher_produit` | contrat imposé : `nom` / `code` / `limite`, statut `ok` / `ambigu` / `introuvable`, `null` jamais 0 | `tools/search_product.py` | branché |
-| `lister_produits` | contrat de l'équipe : `mots` (mots-clés donnés par le modèle) / `nutriscore_max` / `tri` / `limite` (5 au plus) ; produits d'un type, classés ; jamais `ambigu` | `tools/list_products.py` | branché |
+| `chercher_produit` | contrat imposé : `nom` / `code` / `limite`, statut `ok` / `ambigu` / `introuvable`, `null` jamais 0 ; `details` ajoute les ingrédients | `tools/search_product.py` | branché |
+| `lister_produits` | contrat de l'équipe : `mots` (mots-clés donnés par le modèle) / `nutriscore_max` / `tri` / `max` / `min` (seuils pour 100 g) / `limite` (5 au plus) ; produits d'un type, filtrés et classés par la base ; jamais `ambigu` | `tools/list_products.py` | branché |
 | `chercher_document` | contrat de l'équipe : `question` / `limite` ; passages d'origine avec éditeur, titre, page, date ; `introuvable` sous le seuil de 0,5 | `tools/search_document.py` | branché |
-| Catalogue | index Chroma (ADR 0005) : code exact par identifiant ; nom = 20 fiches les plus proches, puis celles qui contiennent tous les mots du nom ou de la marque, sinon repli sémantique (seuil 0,5) | `rag/retriever.py` | branché |
+| Catalogue | hybride (ADR 0009) : le RAG traduit un nom ou un type en codes-barres (20 fiches les plus proches, puis celles qui contiennent tous les mots du nom, de la dénomination ou de la marque, sinon repli sémantique, seuil 0,5) ; PostgreSQL rend les lignes, filtre et classe ; code-barres lu directement dans la base | `hybrid.py`, `rag/retriever.py`, `db/catalog.py` | branché |
 | Garde-fous en code | refus médical avant le modèle ; produit `ambigu` non tranché : question de précision construite en code (candidats, marque, code-barres), sauf après une liste réussie ; réponse coupée par la limite de tokens : repli ; relecture des nombres (réponse de mémoire : l'agent lance lui-même l'outil de la collection la plus proche) ; question générale sans document : réponse fixe ; lecture non vérifiée toujours annoncée | `assistant/guards.py`, `assistant/agent.py` | branché |
 | Scanner d'étiquettes | photo → lecture (vision) → validation → vote → `chercher_produit` → `verifie` / `non_verifie` / `illisible` | `scanner/` | branché |
 | Substitution | `SubstitutionEngine` du TP 16 exposé comme plugin | `substitution.py` → futur `tools/substitutes.py` | TP 21 |

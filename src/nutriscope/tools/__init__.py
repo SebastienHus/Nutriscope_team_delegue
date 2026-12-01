@@ -6,8 +6,8 @@ définit une sous-classe de ``Tool`` et une fabrique ``create_tool(context)``.
 ``ToolRegistry.discover`` les importe tous : ajouter un outil, c'est déposer un fichier ici, et ses
 consignes pour le modèle dans le fichier annexe ``<module>.txt`` (voir ``prompt_sections``).
 
-    index = RagIndex.from_env()                              # nutriscope.rag.retriever
-    registry = ToolRegistry.discover(ToolContext(catalog=index, documents=index))
+    catalog = HybridCatalog.from_env()                       # nutriscope.hybrid : RAG + PostgreSQL
+    registry = ToolRegistry.discover(ToolContext(catalog=catalog, documents=catalog))
     registry.schemas()                                       # déclarations envoyées au modèle
     registry.run("chercher_produit", '{"nom": "nutella"}')   # ne lève jamais d'exception
 
@@ -15,7 +15,7 @@ Plugins disponibles aujourd'hui :
 
 | Module            | Outil               | Rôle                                                              |
 | ----------------- | ------------------- | ----------------------------------------------------------------- |
-| `search_product`  | `chercher_produit`  | fiches produits du catalogue (contrat du TP 18), index du RAG     |
+| `search_product`  | `chercher_produit`  | fiches produits du catalogue (contrat du TP 18), RAG + PostgreSQL |
 | `list_products`   | `lister_produits`   | produits d'un type, filtrés et classés (questions de liste)        |
 | `search_document` | `chercher_document` | passages des documents de référence (Nutri-Score, repères PNNS)   |
 """

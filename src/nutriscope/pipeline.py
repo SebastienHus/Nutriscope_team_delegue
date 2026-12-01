@@ -683,20 +683,19 @@ class Pipeline:
 
     def sheets(self) -> StepOutcome:
         """
-        Nettoyé → `data/sheets/<code>.txt` + `metadata.jsonl` : une fiche texte par produit, et les
-        valeurs dont `chercher_produit` a besoin. Les fiches des produits sortis du nettoyé
-        disparaissent. Date d'export citée dans les fiches : celle du fichier source.
+        Nettoyé → `data/sheets/<code>.txt` + `metadata.jsonl` : une fiche texte par produit (nom,
+        dénomination, marques, labels, rayon ; aucune valeur chiffrée, lue dans la base par les outils,
+        ADR 0009). Même nettoyé que `load_database` : fiches et base portent les mêmes produits.
+        Les fiches des produits sortis du nettoyé
+        disparaissent.
         """
-        from .corpus.sheets import METADATA_FILE, default_export_date, read_catalogue, write_sheets
+        from .corpus.sheets import METADATA_FILE, read_catalogue, write_sheets
 
         clean_path = self.resolve(CLEAN)
         df = read_catalogue(clean_path)
         self._check_rag_size(len(df))
-        export_date = (datetime.fromtimestamp(self.source.stat().st_mtime).date().isoformat()
-                       if self.source.is_file() else default_export_date(clean_path))
-        count = write_sheets(df, self.sheets_dir, export_date)
-        return StepOutcome(rows=count, outputs=[self.sheets_dir / METADATA_FILE],
-                           message=f"{count} sheets, export of {export_date}")
+        count = write_sheets(df, self.sheets_dir)
+        return StepOutcome(rows=count, outputs=[self.sheets_dir / METADATA_FILE], message=f"{count} sheets")
 
     def _rag_unavailable(self) -> str | None:
         """Raison pour laquelle l'index ne peut pas être mis à jour, ou None si Chroma et Ollama répondent."""

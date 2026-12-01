@@ -83,6 +83,7 @@ def upgrade() -> None:
     op.create_table('products',
     sa.Column('code', sa.String(length=50), nullable=False),
     sa.Column('name', sa.Text(), nullable=True),
+    sa.Column('generic_name', sa.Text(), nullable=True),
     sa.Column('quantity', sa.String(length=100), nullable=True),
     sa.Column('ingredients_text', sa.Text(), nullable=True),
     sa.Column('main_category', sa.Text(), nullable=True),

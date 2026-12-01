@@ -1,39 +1,35 @@
 """
-L'index vectoriel vu par les outils de l'assistant (ADR 0005).
+L'index vectoriel vu par les outils de l'assistant (ADR 0009) : il traduit du texte en codes-barres.
 
-``RagIndex`` remplace la base SQL derrière ``chercher_produit`` : il offre la même interface que
-``nutriscope.catalog.Catalog`` (``find_by_code``, ``search_by_name``) et rend des lignes au format du
-catalogue, que ``build_fiche`` transforme en fiche du contrat du TP 18. Le contrat de l'outil
-(arguments, statuts, fiche) ne change pas ; le scanner continue de l'utiliser tel quel.
-Il sert aussi ``chercher_document`` (``search_documents``) et ``lister_produits`` (``list_products``).
+Les fiches du RAG ne portent que du texte (nom, dénomination, marques, labels, rayon) : aucune valeur
+chiffrée. ``RagIndex`` rend donc des **codes**, et ``nutriscope.hybrid.HybridCatalog`` lit les lignes,
+filtre et classe dans PostgreSQL (``nutriscope.db.catalog.SqlCatalog``). Il sert aussi
+``chercher_document`` (``search_documents``) et l'aiguillage de l'agent (``closest_collection``).
 
-Recherche par nom, mesurée le 18/11/2026 sur l'index (docs/ia/rag.md) :
+Recherche par nom (``search_codes``), mesurée le 18/11/2026 sur l'index (docs/ia/rag.md) :
 
 1. les ``CANDIDATES`` fiches les plus proches de la question (similarité cosinus) ;
-2. parmi elles, celles dont le nom ou une marque contient **tous** les mots cherchés (même règle que
-   la recherche SQL, ``word_matches``), quel que soit leur score : un nom court comme « prince lu »
-   obtient un score faible mais une correspondance exacte ;
+2. parmi elles, celles dont le nom, la dénomination ou une marque contient **tous** les mots
+   cherchés (``word_matches``), quel que soit leur score : un nom court comme « prince lu » obtient
+   un score faible mais une correspondance exacte ; le nom exact passe en premier ;
 3. sinon (faute de frappe, autre formulation), repli sémantique : les fiches à au moins
    ``NAME_THRESHOLD`` et à moins de ``NAME_MARGIN`` de la meilleure ;
-4. rien au-dessus du seuil : introuvable.
+4. rien au-dessus du seuil : aucun code.
 
-``total`` compte les fiches retenues parmi les ``CANDIDATES`` plus proches : au plus ``CANDIDATES``,
-là où le SQL comptait toutes les correspondances.
+Produits d'un type (``type_codes``), mesurée le 19/11/2026 :
 
-Liste de produits (``list_products``), mesurée le 19/11/2026 :
-
-1. correspondance par mots sur **toutes** les fiches : nom, marques, groupe PNNS et son libellé
-   français (``CATEGORY_LABELS``). Chaque mot-clé donné par le modèle (``mots`` de
-   ``lister_produits``, sans article ni préposition) en mot entier, au singulier ou au pluriel : « biscuits » trouve « Biscuit nature » et les 461 « Biscuits and cakes » ; « chips » ne
-   trouve ni « Archipel » ni « Chipolata », « eau » ne trouve pas « gâteau ». Un mot du nom peut être
-   un ingrédient (« cabillaud pané aux céréales »). Les mots d'abord, parce qu'un filtre Nutri-Score
-   fait chuter la similarité (biscuits notés A ou B : 0,48 au mieux). Les métadonnées des 5 316
-   fiches (0,5 s à lire) sont gardées ``SHEETS_TTL_S`` secondes ;
+1. correspondance par mots sur **toutes** les fiches : nom, dénomination, marques, labels (en
+   français : « bio »), groupe PNNS et son libellé français (``CATEGORY_LABELS``). Chaque mot-clé
+   donné par le modèle (``mots`` de ``lister_produits``) en mot entier, au singulier ou au pluriel :
+   « biscuits » trouve « Biscuit nature » et les 461 « Biscuits and cakes » ; « chips » ne trouve ni
+   « Archipel » ni « Chipolata », « eau » ne trouve pas « gâteau ». Les métadonnées de toutes les
+   fiches sont gardées ``SHEETS_TTL_S`` secondes ;
 2. sinon repli sémantique : ``LIST_CANDIDATES`` fiches, gardées à au moins ``NAME_THRESHOLD`` et à
-   moins de ``LIST_MARGIN`` de la meilleure ;
-3. filtre Nutri-Score sur les produits trouvés, jamais avant : sinon le repli sémantique remplaçait
-   un type sans produit bien noté par un autre (jus de citron pour « jus d'orange » noté B) ;
-4. tri sur une valeur pour 100 g ou sur le score Nutri-Score ; valeur non renseignée en dernier.
+   moins de ``LIST_MARGIN`` de la meilleure.
+
+Le filtre Nutri-Score, les seuils et le tri se font ensuite dans la base, **sur les produits du type
+trouvé** : sans produit bien noté, c'est ``introuvable``, jamais un autre type (jus de citron pour
+« jus d'orange » noté B, mesuré quand le filtre précédait la recherche).
 """
 
 from __future__ import annotations
@@ -42,9 +38,8 @@ import re
 import time
 from typing import Any, Callable
 
-from ..catalog import code_variants, normalize_text, to_number, word_matches
+from ..catalog import normalize_text, word_matches
 from ..corpus.embeddings import embed_model, embed_model_id, embed_query
-from ..corpus.sheets import UNKNOWN
 from .search import Hit, query_collection
 from .store import DOCUMENTS, SHEETS, chroma_client, open_collection
 
@@ -56,31 +51,16 @@ LIST_CANDIDATES = 50     # liste : fiches examinées par le repli sémantique
 LIST_MARGIN = 0.05       # liste : écart maximal avec la meilleure fiche (repli sémantique)
 SHEETS_TTL_S = 600       # métadonnées de toutes les fiches gardées en mémoire (suivent le pipeline)
 
-# Champ des métadonnées d'une fiche -> colonne du catalogue (nutriscope.catalog.DETAIL_COLUMNS)
-ROW_FIELDS = {
-    "name": "name", "brands": "brands", "quantity": "quantity", "pnns_group_1": "pnns_group_1",
-    "pnns_group_2": "pnns_group_2", "labels": "labels", "nutriscore_score": "nutriscore",
-    "nutriscore": "nutriscore_grade", "nova_group": "nova_group",
-    "energy_kcal_100g": "energy_kcal_100g", "fat_100g": "fat_100g", "saturated_fat_100g": "saturated_fat_100g",
-    "sugars_100g": "sugars_100g", "salt_100g": "salt_100g", "fiber_100g": "fiber_100g",
-    "proteins_100g": "proteins_100g", "energy_100g": "energy_100g", "carbohydrates_100g": "carbohydrates_100g",
-    "fruits_vegetables_legumes_100g": "fruits_vegetables_legumes_100g",
-}
-
 Embedder = Callable[[str], list[float]]
 
 
-def metadata_to_row(metadata: dict[str, Any]) -> dict[str, Any]:
-    """Métadonnées d'une fiche -> ligne au format du catalogue SQL (absent ou « non renseigné » : None)."""
-    row = {"code": metadata["code"]}
-    for field, column in ROW_FIELDS.items():
-        value = metadata.get(field)
-        row[column] = None if value == UNKNOWN else value
-    return row
+def name_text(metadata: dict[str, Any]) -> str:
+    """Ce qui désigne un produit : nom, dénomination et marques."""
+    return " ".join(str(metadata.get(field) or "") for field in ("name", "generic_name", "brands"))
 
 
 def matches_all_words(words: list[str], metadata: dict[str, Any]) -> bool:
-    haystack = f"{metadata.get('name') or ''} {metadata.get('brands') or metadata.get('brand') or ''}"
+    haystack = name_text(metadata)
     return all(word_matches(word, haystack) for word in words)
 
 
@@ -119,21 +99,13 @@ def word_pattern(word: str) -> re.Pattern:
 
 
 def matches_category(patterns: list[re.Pattern], metadata: dict[str, Any]) -> bool:
-    """Nom, marques, groupe PNNS fin (anglais et français) et libellé français du groupe large (son nom
-    anglais est trop large : « Fruits and vegetables » répondrait à « fruits » pour tous les légumes)."""
+    """Nom, dénomination, marques, labels, groupe PNNS fin (anglais et français) et libellé français du
+    groupe large (son nom anglais est trop large : « Fruits and vegetables » répondrait à « fruits »
+    pour tous les légumes)."""
     group, broad = metadata.get("pnns_group_2"), metadata.get("pnns_group_1")
     haystack = normalize_text(" ".join(str(part or "") for part in (
-        metadata.get("name"), metadata.get("brands"), group, CATEGORY_LABELS.get(group), CATEGORY_LABELS.get(broad))))
+        name_text(metadata), metadata.get("labels"), group, CATEGORY_LABELS.get(group), CATEGORY_LABELS.get(broad))))
     return all(pattern.search(haystack) for pattern in patterns)
-
-
-def sort_key(field: str, descending: bool) -> Callable[[dict[str, Any]], tuple]:
-    """Valeur non renseignée en dernier ; à égalité, le meilleur score Nutri-Score, puis le nom."""
-    def key(metadata):
-        value, score = to_number(metadata.get(field)), to_number(metadata.get("nutriscore_score"))
-        return (value is None, -(value or 0) if descending else (value or 0),
-                score is None, score or 0, normalize_text(metadata.get("name") or ""))
-    return key
 
 
 class RagIndex:
@@ -167,45 +139,32 @@ class RagIndex:
             self._sheets = (time.monotonic(), self.collection(SHEETS).get(include=["metadatas"])["metadatas"])
         return self._sheets[1]
 
-    # ------------------------------------------------------------------ interface Catalog
+    # ------------------------------------------------------------------ texte -> codes
 
-    def find_by_code(self, code: str) -> list[dict[str, Any]]:
-        """Fiche dont le code-barres est ``code`` (variantes UPC-A / EAN-13 comprises)."""
-        found = self.collection(SHEETS).get(ids=[f"fiche:{variant}" for variant in code_variants(code)],
-                                            include=["metadatas"])
-        return [metadata_to_row(metadata) for metadata in found["metadatas"]]
-
-    def search_by_name(self, words: list[str], limit: int, query: str | None = None) -> tuple[int, list[dict]]:
-        """(nombre de fiches retenues, ``limit`` premières lignes) ; ``query`` : le nom tel qu'écrit
-        (accents compris), à défaut les mots normalisés."""
+    def search_codes(self, words: list[str], query: str | None = None) -> list[str]:
+        """Codes des fiches qui désignent ce nom, les plus pertinentes d'abord (au plus ``CANDIDATES``) ;
+        ``query`` : le nom tel qu'écrit (accents compris), à défaut les mots normalisés."""
         hits = query_collection(self.collection(SHEETS), SHEETS, self.embed(query or " ".join(words)),
                                 CANDIDATES, None)
         kept = [hit for hit in hits if matches_all_words(words, hit.metadata)]
         if kept:
-            full = " ".join(words)   # nom exact d'abord, comme la recherche SQL ; sinon l'ordre de proximité
+            full = " ".join(words)   # nom exact d'abord ; sinon l'ordre de proximité
             kept.sort(key=lambda hit: normalize_text(hit.metadata.get("name") or "") != full)
         else:
             above = [hit for hit in hits if hit.score >= NAME_THRESHOLD]
             kept = [hit for hit in above if hit.score >= above[0].score - NAME_MARGIN] if above else []
-        return len(kept), [metadata_to_row(hit.metadata) for hit in kept[:limit]]
+        return [str(hit.metadata["code"]) for hit in kept]
 
-    # ------------------------------------------------------------------ listes
-
-    def list_products(self, words: list[str], query: str, grades: list[str] | None, sort: str,
-                      descending: bool, limit: int) -> tuple[int, list[dict[str, Any]]]:
-        """(nombre de fiches retenues, ``limit`` premières lignes triées sur ``sort``) : les produits du
-        type (mots, sinon repli sémantique), **puis** le filtre ``grades`` (lettres Nutri-Score permises).
-        Dans cet ordre : aucun jus d'orange noté A ou B, c'est ``introuvable``, pas les jus de citron que
-        le repli sémantique trouvait sous le filtre (mesuré)."""
+    def type_codes(self, words: list[str], query: str) -> list[str]:
+        """Codes de tous les produits du type décrit par ``words`` (mots, sinon repli sémantique sur
+        ``query``). Sans ordre utile : la base filtre et classe ensuite."""
         patterns = [word_pattern(word) for word in words]
         found = [metadata for metadata in self.all_sheets() if matches_category(patterns, metadata)]
         if not found:
             hits = query_collection(self.collection(SHEETS), SHEETS, self.embed(query), LIST_CANDIDATES, None)
             above = [hit for hit in hits if hit.score >= NAME_THRESHOLD]
             found = [hit.metadata for hit in above if hit.score >= above[0].score - LIST_MARGIN] if above else []
-        kept = [metadata for metadata in found if grades is None or metadata.get("nutriscore") in grades]
-        kept.sort(key=sort_key(sort, descending))
-        return len(kept), [metadata_to_row(metadata) for metadata in kept[:limit]]
+        return [str(metadata["code"]) for metadata in found]
 
     # ------------------------------------------------------------------ aiguillage
 
