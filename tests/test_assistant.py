@@ -288,6 +288,31 @@ def test_comparison_asks_only_about_the_ambiguous_product():
     assert "« biscuit »" in answer.text and "« yaourt nature »" not in answer.text
 
 
+def test_namesakes_give_an_answer_not_a_question():
+    from nutriscope.catalog import InMemoryCatalog
+
+    rows = [{"code": "0013402060046", "name": "Nutella", "brands": "Nutella", "nutriscore_grade": "e"},
+            {"code": "0015070422003", "name": "nutella", "brands": "Nutella", "nutriscore_grade": "e"}]
+    registry = ToolRegistry.discover(ToolContext(catalog=InMemoryCatalog(rows)))
+    model = FakeChatModel(replies=[
+        tool_reply("chercher_produit", {"nom": "Nutella"}),
+        text_reply("Le Nutella a un Nutri-Score E. Données : Open Food Facts."),
+    ])
+    assistant = Assistant(registry, model=model, config=FAKE_CONFIG, behavior=FAKE_BEHAVIOR)
+    answer = assistant.ask("Le Nutella, la pâte à tartiner est-elle bien notée ? Propose-moi mieux.")
+    assert answer.outcome == "answered" and "Nutri-Score E" in answer.text
+
+
+def test_clarification_does_not_repeat_the_brand_nor_count():
+    from nutriscope.assistant.agent import clarification
+
+    products = [{"code": str(i), "nom": name, "marque": "Nutella", "nutriscore": "E"}
+                for i, name in enumerate(["Nutella B-ready", "Nutella", "Biscuits"])]
+    text = clarification([("Nutella", {"statut": "ambigu", "total": 19, "produits": products})])
+    assert "Nutella de Nutella" not in text and "Nutella B-ready (code 0)" in text
+    assert "Biscuits de Nutella (code 2)" in text and "19" not in text
+
+
 class FakeListCatalog:
     """Catalogue de test qui sait aussi lister : rend toujours les deux biscuits fourrés (ou rien)."""
 

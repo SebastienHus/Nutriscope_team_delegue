@@ -53,7 +53,7 @@ class SqlCatalog:
         """Créé au premier appel : construire l'assistant ne demande pas la base."""
         if self._engine is None:
             from ..options import CONFIG, db_credentials
-            from .migrate import database_url
+            from .url import database_url
 
             credentials = db_credentials()
             if credentials is None:

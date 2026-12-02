@@ -18,19 +18,14 @@ from pathlib import Path
 
 from alembic import command
 from alembic.config import Config
-from sqlalchemy import URL, inspect, text
+from sqlalchemy import inspect, text
 from sqlalchemy.engine import Connection, Engine
 
 from .models import Base
+from .url import database_url  # noqa: F401  (réexportée : pipeline, migrations/env.py, tests)
 
 MIGRATIONS_PATH = Path(__file__).parent / "migrations"
 VERSION_TABLE = "alembic_version"
-
-
-def database_url(database: str, username: str, password: str, host: str = "localhost", port: int = 5432) -> URL:
-    """URL SQLAlchemy de la base PostgreSQL (pilote psycopg 3)."""
-    return URL.create("postgresql+psycopg", username=username, password=password, host=host, port=port,
-                      database=database)
 
 
 def alembic_config(connection: Connection | None = None) -> Config:

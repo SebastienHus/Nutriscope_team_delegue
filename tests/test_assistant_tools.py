@@ -165,3 +165,55 @@ def test_build_fiche_converts_decimals_and_nan():
                          "nutriscore_grade": "not-applicable"})
     assert sheet["nutriments"]["sucres"] == 4.5 and sheet["nutriments"]["sel"] is None
     assert sheet["nutriscore"] is None and sheet["code"] == "1"
+
+
+# --- homonymes : plusieurs fiches Open Food Facts pour un même produit ----------
+
+NUTELLA_ROWS = [   # trois fiches « Nutella » de Nutella notées E (formats, pays), plus des produits dérivés
+    {"code": "0013402060046", "name": "Nutella", "brands": "Nutella", "nutriscore_grade": "e"},
+    {"code": "0012970425035", "name": "Nutella", "brands": "Nutella", "nutriscore_grade": "e",
+     "energy_kcal_100g": 539, "sugars_100g": 56.3},
+    {"code": "0015070422003", "name": "nutella", "brands": "Nutella", "nutriscore_grade": "e"},
+    {"code": "0009800800094", "name": "Nutella B-ready", "brands": "Nutella, Ferrero", "nutriscore_grade": "e"},
+    {"code": "0009800830039", "name": "nutella biscuits", "brands": "nutella", "nutriscore_grade": "e"},
+]
+
+
+def nutella_registry(rows=NUTELLA_ROWS):
+    from nutriscope.catalog import InMemoryCatalog
+
+    return ToolRegistry.discover(ToolContext(catalog=InMemoryCatalog(rows)))
+
+
+def test_namesakes_are_one_product():
+    result = search(nutella_registry(), {"nom": "Nutella"})
+    assert result["statut"] == "ok" and result["total"] == 1
+    assert [product["code"] for product in result["produits"]] == ["0012970425035"]   # la mieux renseignée
+
+
+def test_namesakes_with_different_grades_stay_ambiguous():
+    rows = [*NUTELLA_ROWS, {"code": "0000000000001", "name": "Nutella", "brands": "Nutella", "nutriscore_grade": "d"}]
+    result = search(nutella_registry(rows), {"nom": "Nutella", "limite": 5})
+    assert result["statut"] == "ambigu"
+    names = [(product["nom"].lower(), product["nutriscore"]) for product in result["produits"]]
+    assert len(names) == len(set(names))   # chaque produit proposé une seule fois
+
+
+def test_without_exact_name_namesakes_are_still_ambiguous():
+    result = search(nutella_registry(), {"nom": "Nutella biscuits B-ready"})
+    assert result["statut"] == "introuvable"
+    assert search(nutella_registry(), {"nom": "nutella b"})["statut"] == "ambigu"
+
+
+def test_namesakes_without_grade_or_with_an_extra_brand_are_the_same_product():
+    rows = [{"code": "1", "name": "Nutella B-ready", "brands": "nutella", "nutriscore_grade": None},
+            {"code": "2", "name": "Nutella B-ready", "brands": "Ferrero, Nutella", "nutriscore_grade": "e"},
+            {"code": "3", "name": "Nutella", "brands": "Nutella", "nutriscore_grade": "e"}]
+    result = search(nutella_registry(rows), {"nom": "Nutella B-ready"})
+    assert result["statut"] == "ok" and result["produits"][0]["code"] == "2"   # la fiche notée
+
+
+def test_namesakes_of_different_brands_stay_ambiguous():
+    rows = [{"code": "1", "name": "Pâte à tartiner", "brands": "marque-a", "nutriscore_grade": "e"},
+            {"code": "2", "name": "Pâte à tartiner", "brands": "marque-b", "nutriscore_grade": "e"}]
+    assert search(nutella_registry(rows), {"nom": "pâte à tartiner"})["statut"] == "ambigu"

@@ -20,6 +20,13 @@ Arguments invalides -> {"erreur": "<explication>"}, jamais d'exception. Une rech
 le nom : classer autant de produits dépasserait le délai de la base, et le contrat reste inchangé.
 Le nom cherche aussi dans la marque (« prince lu » trouve les Prince de LU).
 
+Homonymes : Open Food Facts a souvent plusieurs fiches pour un même produit (formats, pays). Si les
+fiches dont le nom est **exactement** celui cherché partagent une marque et n'ont qu'un Nutri-Score
+connu, c'est un seul produit pour l'utilisateur : statut ``ok``, avec la fiche la mieux renseignée
+(« Nutella » n'est pas ambigu face à trois fiches « Nutella » de Nutella notées E ou non notées).
+Deux Nutri-Scores différents restent ambigus. Sinon les homonymes sont
+regroupés dans la liste des candidats, pour ne pas proposer trois fois le même choix.
+
 Derrière l'outil, le catalogue hybride (``nutriscope.hybrid.HybridCatalog``, ADR 0009) : le RAG
 traduit le nom en codes-barres (proximité sémantique, puis mots du nom, de la dénomination ou de la
 marque), PostgreSQL rend les valeurs. Un code-barres est lu directement dans la base.
@@ -30,7 +37,8 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from ..catalog import Catalog, TooManyMatches, build_fiche, search_words
+from ..catalog import (SHEET_NUTRIENTS, Catalog, TooManyMatches, build_fiche, normalize_text,
+                       readable_brands, search_words, to_number)
 from .base import Tool, ToolContext, ToolError
 
 ALLOWED_ARGUMENTS = ("nom", "code", "limite", "details")
@@ -39,6 +47,43 @@ MAX_LIMIT = 5
 MAX_NAME_LENGTH = 120
 MAX_INGREDIENTS_CHARS = 600     # au-delà, la liste est coupée (« … »)
 BARCODE = re.compile(r"^\d{8,13}$")
+HOMONYM_WINDOW = 20             # lignes examinées pour regrouper les homonymes (= retriever.CANDIDATES)
+
+
+def homonym_key(row: dict[str, Any]) -> tuple:
+    """Ce qui distingue deux produits pour l'utilisateur : nom, marques, Nutri-Score (casse et accents ignorés)."""
+    name = " ".join(search_words(row.get("name") or ""))   # mêmes mots que la recherche (« B-ready » = « b ready »)
+    brands = frozenset(normalize_text(brand) for brand in readable_brands(row.get("brands")))
+    grade = (row.get("nutriscore_grade") or "").lower() or None
+    return name, brands, grade
+
+
+def completeness(row: dict[str, Any]) -> tuple[bool, int]:
+    """Fiche de référence d'un produit : Nutri-Score connu, puis le plus de valeurs nutritionnelles."""
+    return (bool(row.get("nutriscore_grade")),
+            sum(to_number(row.get(column)) is not None for column in SHEET_NUTRIENTS.values()))
+
+
+def same_product(keys: list[tuple]) -> bool:
+    """Homonymes exacts = un seul produit : une marque commune à toutes les fiches qui en ont une
+    (« Nutella » et « Nutella, Ferrero »), un seul Nutri-Score connu (une fiche sans note ne les
+    sépare pas : elle est juste moins renseignée)."""
+    brands = [key[1] for key in keys if key[1]]
+    grades = {key[2] for key in keys if key[2]}
+    return (not brands or bool(frozenset.intersection(*brands))) and len(grades) <= 1
+
+
+def settle_homonyms(rows: list[dict[str, Any]], total: int,
+                    words: list[str]) -> tuple[int, list[dict[str, Any]]]:
+    """(total, lignes) : un seul produit si les noms exacts sont des homonymes ; sinon une ligne par
+    produit distinct, dans l'ordre du catalogue (la mieux renseignée de chaque groupe)."""
+    exact = [row for row in rows if homonym_key(row)[0] == " ".join(words)]
+    if exact and same_product([homonym_key(row) for row in exact]):
+        return 1, [max(exact, key=completeness)]                       # max : premier si égalité
+    groups: dict[tuple, list[dict[str, Any]]] = {}
+    for row in rows:
+        groups.setdefault(homonym_key(row), []).append(row)
+    return total, [max(group, key=completeness) for group in groups.values()]
 
 
 class SearchProductTool(Tool):
@@ -114,10 +159,12 @@ class SearchProductTool(Tool):
             total = len(rows)
         else:
             try:
-                total, rows = self.catalog.search_by_name(search_words(arguments["nom"]), limit,
+                words = search_words(arguments["nom"])
+                total, rows = self.catalog.search_by_name(words, max(limit, HOMONYM_WINDOW),
                                                           query=arguments["nom"])
             except TooManyMatches as exc:
                 return {"erreur": f"`nom` is too vague ({exc}): add words, e.g. the brand or the product type"}
+            total, rows = settle_homonyms(rows, total, words)
         products = [build_fiche(row, ingredients=arguments["details"]) for row in rows[:limit]]
         for fiche in products:
             text = fiche.get("ingredients")

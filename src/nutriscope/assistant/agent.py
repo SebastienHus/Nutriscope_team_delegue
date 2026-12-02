@@ -34,6 +34,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
+from ..catalog import normalize_text
 from ..tools import ToolContext, ToolError, ToolRegistry, parse_arguments
 from ..tools.search_product import MAX_NAME_LENGTH
 from .behavior import Behavior, load_behavior
@@ -155,18 +156,21 @@ def unresolved_ambiguities(traces: list[ToolTrace]) -> list[tuple[str, dict[str,
 
 
 def clarification(pending: list[tuple[str, dict[str, Any]]]) -> str:
-    """Question de précision construite en code : au plus ``CLARIFICATION_CHOICES`` candidats par recherche."""
+    """Question de précision construite en code : au plus ``CLARIFICATION_CHOICES`` candidats par recherche.
+    Pas de nombre de produits : le RAG n'examine qu'un nombre fixe de fiches (``retriever.CANDIDATES``),
+    le total serait souvent ce plafond, pas le nombre réel."""
     sentences = []
     for searched, result in pending:
         options = []
         for product in (result.get("produits") or [])[:CLARIFICATION_CHOICES]:
             label = product.get("nom") or "produit sans nom"
-            if product.get("marque"):
-                label += f" de {product['marque']}"
+            brand = product.get("marque")
+            if brand and normalize_text(brand) not in normalize_text(label):   # pas de « Nutella de Nutella »
+                label += f" de {brand}"
             options.append(f"{label} (code {product['code']})")
         total = result.get("total") or len(options)
         if total > len(options):
-            sentences.append(f"{total} produits correspondent à « {searched} », par exemple : {' ; '.join(options)}.")
+            sentences.append(f"Plusieurs produits correspondent à « {searched} », par exemple : {' ; '.join(options)}.")
         else:
             sentences.append(f"Plusieurs produits correspondent à « {searched} » : {' ; '.join(options)}.")
     return " ".join(sentences) + " Lequel voulez-vous ? Vous pouvez aussi me donner son code-barres."
